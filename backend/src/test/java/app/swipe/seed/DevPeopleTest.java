@@ -1,0 +1,66 @@
+package app.swipe.seed;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import app.swipe.auth.Onboarding;
+import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Profiles;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** The local seller and couriers, and what keeps them off the live site. */
+@SpringBootTest
+@ActiveProfiles("test")
+class DevPeopleTest {
+  @Autowired ApplicationContext app;
+  @Autowired JdbcClient db;
+  @Autowired DataSource source;
+  @Autowired TransactionTemplate tx;
+  @Autowired PasswordEncoder passwords;
+  @Autowired Onboarding onboarding;
+  @Autowired Flyway flyway;
+
+  @Test
+  void makesASellerAndTwoCouriersOnlyOnALocalDatabase() {
+    flyway.clean();
+    flyway.migrate();
+    DevPeople people = new DevPeople(db, source, tx, passwords, onboarding);
+    assertEquals(-1, people.make("jdbc:postgresql://ep-example.eu-central-1.aws.neon.tech/swipe?sslmode=require"));
+    assertEquals(0, db.sql("select count(*) from users").query(Long.class).single());
+    assertEquals(3, people.make("jdbc:postgresql://localhost:5432/swipe"));
+    assertEquals(0, people.make("jdbc:postgresql://localhost:5432/swipe"), "a second start adds nobody");
+    assertEquals(2, db.sql("select count(*) from users where role = 'courier'").query(Long.class).single());
+    assertEquals(2, db.sql("select count(*) from stores s join users u on u.id = s.owner_id where u.role = 'seller'").query(Long.class).single());
+  }
+
+  @Test
+  void onlyThisMachineCountsAsLocal() {
+    for (String url : new String[] {"jdbc:postgresql://localhost/swipe", "jdbc:postgresql://127.0.0.1:5432/swipe?sslmode=disable", "jdbc:postgresql://[::1]:5432/swipe"})
+      assertTrue(DevPeople.local(url), url);
+    for (String url : new String[] {null, "", "jdbc:postgresql://localhost.example.com/swipe", "jdbc:postgresql://localhost,db.example.com/swipe",
+        "jdbc:postgresql://db.example.com/localhost", "jdbc:postgresql://localhost/swipe?PGHOST=db.example.com", "jdbc:postgresql://localhost@db.example.com/swipe"})
+      assertFalse(DevPeople.local(url), url);
+  }
+
+  @Test
+  void theClassIsOnlyThereInTheDevProfile() {
+    assertEquals(0, app.getBeanNamesForType(DevPeople.class).length);
+    Profiles on = Profiles.of(DevPeople.class.getAnnotation(Profile.class).value());
+    StandardEnvironment env = new StandardEnvironment();
+    env.setActiveProfiles("prod");
+    assertFalse(env.acceptsProfiles(on));
+    env.setActiveProfiles("dev");
+    assertTrue(env.acceptsProfiles(on));
+  }
+}

@@ -306,11 +306,13 @@ final class SamplePerson {
       case "express" -> map("repl", 0);
       default -> map();
     };
-    Map<String, Object> got = s.orders.place(id, new ServiceOrders.Place(oid, store, lines, "delivery", tip, null, pay, null, null, extra));
+    Map<String, Object> got = s.orders.place(id, new ServiceOrders.Place(oid, store, lines, "delivery", tip, null, pay, null, null, extra,
+        "Home, " + home.get("line") + ", " + home.get("area")));
     BigDecimal back = BigDecimal.ZERO;
     if (cancel) cancel(oid);
     else if (refund) back = new BigDecimal(String.valueOf(s.orders.refund(id, oid, "missing", List.of("k0")).get("refunded")));
     s.db.sql("update service_orders set placed_at = ? where user_id = ? and id = ?").params(Timestamp.from(at), id, oid).update();
+    if (svc.equals("food")) history(at, oid, cancel);
     double total = ((Number) got.get("total")).doubleValue();
     if (!cancel) points += Math.floor(total * (plus ? 0.05 : 0.02));
     List<Map<String, Object>> shown = new ArrayList<>();
@@ -321,6 +323,16 @@ final class SamplePerson {
     if (back.signum() > 0) o.put("refund", back);
     if (!cancel && r.nextBoolean()) o.put("rated", true);
     svcOrders.add(o);
+  }
+
+  /** Past food orders are over: without this they would wait in the seller's list for ever. */
+  private void history(Instant at, String oid, boolean cancelled) {
+    UUID ref = s.db.sql("select ref from service_orders where user_id = ? and id = ?").params(id, oid).query(UUID.class).single();
+    s.db.sql("update order_events set created_at = ? where order_ref = ?").params(Timestamp.from(at), ref).update();
+    if (cancelled) return;
+    s.db.sql("update service_orders set status = 'delivered' where ref = ?").param(ref).update();
+    s.db.sql("insert into order_events (order_ref, from_status, to_status, actor_role, note, created_at) values (?, 'placed', 'delivered', 'system', 'Sample order', ?)")
+        .params(ref, Timestamp.from(at.plus(Duration.ofMinutes(30)))).update();
   }
 
   /** Cancels within the first seconds. The order carries the start of this transaction, which can be a while ago on a far database. */

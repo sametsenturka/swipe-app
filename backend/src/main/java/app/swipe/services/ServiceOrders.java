@@ -30,18 +30,21 @@ public class ServiceOrders {
   private final Catalog catalog;
   private final Pricing pricing;
   private final Ledger ledger;
+  private final OrderEvents events;
   private final ObjectMapper json;
 
-  public ServiceOrders(JdbcClient db, Catalog catalog, Pricing pricing, Ledger ledger, ObjectMapper json) {
+  public ServiceOrders(JdbcClient db, Catalog catalog, Pricing pricing, Ledger ledger, OrderEvents events, ObjectMapper json) {
     this.db = db;
     this.catalog = catalog;
     this.pricing = pricing;
     this.ledger = ledger;
+    this.events = events;
     this.json = json;
   }
 
+  /** address: where to deliver, for the courier. Optional, as the web app does not send it yet. */
   public record Place(String id, String store, List<Pricing.Line> lines, String mode, BigDecimal tip, String promoCode,
-                      String pay, String sched, BigDecimal total, Map<String, Object> extra) {}
+                      String pay, String sched, BigDecimal total, Map<String, Object> extra, String address) {}
 
   public record Ride(String id, String type, String from, String to, List<String> stops, String pay, String sched,
                      BigDecimal fare, Map<String, Object> extra) {}
@@ -56,7 +59,8 @@ public class ServiceOrders {
     BigDecimal promo = null;
     if (p.promoCode() != null && !p.promoCode().isBlank()) {
       if (!"SWIPE50".equals(p.promoCode().trim().toUpperCase())) throw ApiException.invalid("promo", "This code is not valid or has expired.");
-      long used = db.sql("select count(*) from service_orders where user_id = ? and svc = ? and promo > 0").params(user, st.svc()).query(Long.class).single();
+      // an order the store rejected gives its code back
+      long used = db.sql("select count(*) from service_orders where user_id = ? and svc = ? and promo > 0 and status <> 'rejected'").params(user, st.svc()).query(Long.class).single();
       if (used > 0) throw ApiException.invalid("promo", "This code is for your first order in this service.");
       promo = new BigDecimal("50");
     }
@@ -67,22 +71,25 @@ public class ServiceOrders {
           "Prices changed. The total is now " + Money.tl(q.total()) + ". Check your basket and try again.");
     }
     String pay = payMethod(p.pay(), cfg.payAtDoor());
-    db.sql("""
-        insert into service_orders (user_id, id, svc, store_id, title, mode, pay, subtotal, delivery, fees, tip, promo, discount, total, scheduled, stage_ms, extra)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)""")
+    String address = "delivery".equals(mode) ? text(p.address(), 300, "address", "The address") : null;
+    UUID ref = db.sql("""
+        insert into service_orders (user_id, id, svc, store_id, title, mode, pay, subtotal, delivery, fees, tip, promo, discount, total, scheduled, stage_ms, extra, address)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?) returning ref""")
         .params(user, p.id(), st.svc(), st.id(), st.name(), mode, pay, q.sub(), q.delivery(), q.fees(), q.tip(), q.promo(), q.discount(), q.total(),
-            p.sched(), cfg.stageMs(), json.writeValueAsString(p.extra() == null ? Map.of() : p.extra())).update();
+            p.sched(), cfg.stageMs(), json.writeValueAsString(p.extra() == null ? Map.of() : p.extra()), address).query(UUID.class).single();
+    if ("food".equals(st.svc())) events.add(ref, null, "placed", user, "customer", null);
     int n = 0;
     for (Pricing.PricedLine l : q.lines()) {
       String key = l.line().k() != null ? l.line().k() : l.item().id() + "#" + (n++);
-      db.sql("insert into service_order_lines (user_id, order_id, line_key, item_id, qty, opts, unit_price) values (?, ?, ?, ?, ?, ?::jsonb, ?)")
-          .params(user, p.id(), key, l.item().id(), l.line().q(), json.writeValueAsString(l.line().opts() == null ? Map.of() : l.line().opts()), l.unit()).update();
+      db.sql("insert into service_order_lines (user_id, order_id, line_key, item_id, qty, opts, unit_price, note) values (?, ?, ?, ?, ?, ?::jsonb, ?, ?)")
+          .params(user, p.id(), key, l.item().id(), l.line().q(), json.writeValueAsString(l.line().opts() == null ? Map.of() : l.line().opts()), l.unit(),
+              text(l.line().note(), 200, "cart", "The note for " + l.item().name())).update();
     }
     if ("balance".equals(pay)) {
       ledger.post(user, Posting.main("TRY"), q.total().negate(), category(st.svc()), "swipe " + cfg.name().toLowerCase() + " · " + st.name(),
           "service_order", p.id(), "pay", NO_BALANCE);
     }
-    return Map.of("id", p.id(), "total", q.total(), "sub", q.sub(), "delivery", q.delivery(), "fees", q.fees(), "promo", q.promo(),
+    return Map.of("id", p.id(), "ref", ref, "total", q.total(), "sub", q.sub(), "delivery", q.delivery(), "fees", q.fees(), "promo", q.promo(),
         "discount", q.discount(), "balances", ledger.balances(user));
   }
 
@@ -129,15 +136,24 @@ public class ServiceOrders {
   @Transactional
   public Map<String, Object> cancel(UUID user, String id) {
     var o = order(user, id);
-    if (!"placed".equals(o.status)) throw ApiException.conflict("not_cancellable", "This order is already cancelled.");
+    if (!"placed".equals(o.status)) {
+      throw ApiException.conflict("not_cancellable", switch (o.status) {
+        case "cancelled" -> "This order is already cancelled.";
+        case "rejected" -> "The store rejected this order, so there is nothing to cancel.";
+        case "delivered" -> "This order is already delivered. Use help instead.";
+        default -> "The store has started on your order, so it can not be cancelled now. Use help instead.";
+      });
+    }
+    // Food goes by its real status, checked above. The others are still timed, as nobody moves them on.
     long age = Instant.now().toEpochMilli() - o.placedAt.toEpochMilli();
     BigDecimal fee = BigDecimal.ZERO;
     if ("ride".equals(o.svc)) {
       if (o.sched == null && age > RIDE_FREE_CANCEL_MS + 5000) fee = RIDE_CANCEL_FEE.min(o.total);
-    } else if (o.sched == null && Math.floorDiv(age, o.stageMs) > 0) {
+    } else if (!"food".equals(o.svc) && o.sched == null && Math.floorDiv(age, o.stageMs) > 0) {
       throw ApiException.conflict("not_cancellable", "The store has started on your order, so it can not be cancelled now. Use help instead.");
     }
     db.sql("update service_orders set status = 'cancelled' where user_id = ? and id = ?").params(user, id).update();
+    if ("food".equals(o.svc)) events.add(o.ref, "placed", "cancelled", user, "customer", null);
     BigDecimal back = o.total.subtract(o.refunded).subtract(fee);
     if ("balance".equals(o.pay) && back.signum() > 0) {
       ledger.post(user, Posting.main("TRY"), back, "Refunds", o.title + " cancelled", "service_order", id, null, null);
@@ -150,6 +166,7 @@ public class ServiceOrders {
   public Map<String, Object> refund(UUID user, String id, String kind, List<String> lineKeys) {
     var o = order(user, id);
     if ("cancelled".equals(o.status)) throw ApiException.conflict("cancelled", "This order was cancelled and refunded.");
+    if ("rejected".equals(o.status)) throw ApiException.conflict("rejected", "The store rejected this order and it was refunded.");
     BigDecimal amt;
     if ("late".equals(kind)) {
       // once per order: the flag flips in the same statement that checks it
@@ -224,21 +241,21 @@ public class ServiceOrders {
   }
 
   public List<Map<String, Object>> list(UUID user) {
-    return db.sql("select id, svc, title, total, refunded, status, pay, placed_at from service_orders where user_id = ? order by placed_at desc limit 200")
+    return db.sql("select id, svc, title, total, refunded, status, pay, placed_at, ref from service_orders where user_id = ? order by placed_at desc limit 200")
         .param(user).query((rs, i) -> Map.<String, Object>of("id", rs.getString(1), "svc", rs.getString(2), "title", rs.getString(3),
             "total", rs.getBigDecimal(4), "refunded", rs.getBigDecimal(5), "status", rs.getString(6), "pay", rs.getString(7),
-            "placedAt", rs.getTimestamp(8).toInstant())).list();
+            "placedAt", rs.getTimestamp(8).toInstant(), "ref", rs.getString(9))).list();
   }
 
   private record Order(String svc, String title, String pay, String status, BigDecimal total, BigDecimal delivery,
                        BigDecimal tip, BigDecimal refunded, String sched, long stageMs, Instant placedAt,
-                       BigDecimal sub, BigDecimal discount) {}
+                       BigDecimal sub, BigDecimal discount, UUID ref) {}
 
   private Order order(UUID user, String id) {
-    return db.sql("select svc, title, pay, status, total, delivery, tip, refunded, scheduled, stage_ms, placed_at, subtotal, discount from service_orders where user_id = ? and id = ? for update")
+    return db.sql("select svc, title, pay, status, total, delivery, tip, refunded, scheduled, stage_ms, placed_at, subtotal, discount, ref from service_orders where user_id = ? and id = ? for update")
         .params(user, id).query((rs, i) -> new Order(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
             rs.getBigDecimal(5), rs.getBigDecimal(6), rs.getBigDecimal(7), rs.getBigDecimal(8), rs.getString(9), rs.getLong(10),
-            rs.getTimestamp(11).toInstant(), rs.getBigDecimal(12), rs.getBigDecimal(13))).optional().orElseThrow(() -> ApiException.notFound("Order " + id));
+            rs.getTimestamp(11).toInstant(), rs.getBigDecimal(12), rs.getBigDecimal(13), rs.getObject(14, UUID.class))).optional().orElseThrow(() -> ApiException.notFound("Order " + id));
   }
 
   private void checkId(UUID user, String id, String prefix) {
@@ -246,6 +263,13 @@ public class ServiceOrders {
     if (db.sql("select count(*) from service_orders where user_id = ? and id = ?").params(user, id).query(Long.class).single() > 0) {
       throw ApiException.conflict("duplicate", "This order was already placed.");
     }
+  }
+
+  /** Optional free text: blank becomes null, too long is refused rather than cut (a note may be about an allergy). */
+  private static String text(String s, int max, String field, String what) {
+    if (s == null || s.isBlank()) return null;
+    if (s.trim().length() > max) throw ApiException.invalid(field, what + " can be up to " + max + " characters.");
+    return s.trim();
   }
 
   private static String payMethod(String pay, boolean doorAllowed) {
