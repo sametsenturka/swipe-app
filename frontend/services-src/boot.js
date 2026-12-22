@@ -2,7 +2,7 @@
 { const m = document.querySelector('meta[name="ds-proper-nouns"]'); const extra = new Set();
   const add = t => String(t).split(/[\s,·]+/).forEach(w => { if (/^[A-ZÇĞİÖŞÜ]/.test(w)) extra.add(w.replace(/[^\wÇĞİÖŞÜçğıöşü]/g, '')); });
   Object.values(STORES).forEach(s => add(s.n)); Object.values(SELLERS).forEach(s => add(s.n)); Object.keys(PLACES).forEach(add); S.addrs.forEach(a => { add(a.label); add(a.area); });
-  ['Erikli', 'Hayat', 'Sırma', 'Sütaş', 'Mum', 'Elif', 'Can', 'Deniz', 'Emre', 'Selin', 'Murat', 'Samet', 'Ayşe', 'Mert', 'Zeynep', 'Q', 'Android', 'Bluetooth', 'XL', 'XS', 'S', 'M', 'L', 'Comfort', 'Assist', 'Ride', 'Taxi', 'Express', 'Food', 'Market', 'Water', 'Flowers', 'Activity', 'Search', 'Home', 'Pro', 'USB', 'C'].forEach(w => extra.add(w));
+  ['Erikli', 'Hayat', 'Sırma', 'Sütaş', 'Mum', 'Elif', 'Can', 'Deniz', 'Selin', 'Murat', 'Samet', 'Ayşe', 'Mert', 'Zeynep', 'Q', 'Android', 'Bluetooth', 'XL', 'XS', 'S', 'M', 'L', 'Comfort', 'Assist', 'Ride', 'Taxi', 'Express', 'Food', 'Market', 'Water', 'Flowers', 'Activity', 'Search', 'Home', 'Pro', 'USB', 'C'].forEach(w => extra.add(w));
   extra.forEach(w => PN.add(w));
   m.content += ',' + [...extra].filter(Boolean).join(','); }
 /* ?demo=full seeds baskets and orders in every state, for demos and tests */

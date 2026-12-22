@@ -256,14 +256,84 @@ class FoodOrderFlowTest {
     assertEquals("Out of buns", db.sql("select note from order_events where order_ref = ?::uuid and to_status = 'rejected'").param(ref).query(String.class).single());
   }
 
+  /** Help could refund undelivered food before it needed "delivered", so an open order may already have ₺29 back. */
   @Test
   void rejectingAfterAPartialRefundReturnsOnlyTheRest() throws Exception {
+    String ref = place(burger("delivery", "balance"));
+    ok("accepted", sell(seller, ref, "accept"));
+    db.sql("update service_orders set refunded = 29 where ref = ?::uuid").param(ref).update();
+    ok("rejected", sell(seller, ref, "reject"));
+    assertEquals(START - 29, balance(), 0.001); // the ₺29 itself was paid back earlier, outside this test
+  }
+
+  @Test
+  void helpRefundsFoodOnlyOnceItIsDelivered() throws Exception {
     var order = burger("delivery", "balance");
     String ref = place(order);
-    ok("accepted", sell(seller, ref, "accept"));
-    assertEquals(29, call(customer, "POST", "/api/services/orders/" + order.get("id") + "/refund", Map.of("kind", "late")).body().path("refunded").asDouble(), 0.001);
-    ok("rejected", sell(seller, ref, "reject"));
-    assertEquals(START, balance(), 0.001);
+    noRefundYet(order);
+    sell(seller, ref, "accept"); noRefundYet(order);
+    sell(seller, ref, "ready"); noRefundYet(order);
+    carry(courier, ref, "claim"); carry(courier, ref, "pick-up"); noRefundYet(order);
+    assertEquals(START - TOTAL, balance(), 0.001);
+    ok("delivered", carry(courier, ref, "deliver"));
+    Res r = call(customer, "POST", "/api/services/orders/" + order.get("id") + "/refund", Map.of("kind", "missing", "lines", List.of("a")));
+    assertEquals(450, r.body().path("refunded").asDouble(), 0.001);
+    assertEquals(START - TOTAL + 450, balance(), 0.001);
+    // the others have no real status, so help stays open to them
+    var water = basket("water", "W-000021");
+    place(water);
+    assertEquals(200, call(customer, "POST", "/api/services/orders/W-000021/refund", Map.of("kind", "missing", "lines", List.of("a"))).status());
+  }
+
+  void noRefundYet(Map<String, Object> order) throws Exception {
+    for (var body : List.of(Map.of("kind", "late"), Map.of("kind", "missing", "lines", List.of("a")), Map.of("kind", "other"))) {
+      Res r = call(customer, "POST", "/api/services/orders/" + order.get("id") + "/refund", body);
+      refused(409, r);
+      assertEquals("not_delivered", r.body().path("code").asString());
+    }
+  }
+
+  // ── what the customer sees ──
+
+  @Test
+  void theCustomerSeesCourierDeliveryTimeAndReason() throws Exception {
+    db.sql("update users set display_name = 'Kemal Soyadı' where id = ?").param(courier.id()).update();
+    var order = burger("delivery", "balance");
+    String ref = place(order);
+    JsonNode o = seen(order, ref);
+    for (String k : List.of("reason", "courier", "deliveredAt")) assertTrue(o.has(k) && o.path(k).isNull(), k);
+    sell(seller, ref, "accept"); sell(seller, ref, "ready");
+    carry(courier, ref, "claim"); carry(courier, ref, "pick-up");
+    o = seen(order, ref);
+    assertEquals("Kemal", o.path("courier").asString(), "only the first name");
+    assertTrue(o.path("deliveredAt").isNull());
+    carry(courier, ref, "deliver");
+    var at = java.time.Instant.parse(seen(order, ref).path("deliveredAt").asString());
+    assertTrue(java.time.Duration.between(at, java.time.Instant.now()).abs().toSeconds() < 30, at.toString());
+
+    var no = burger("delivery", "card");
+    String noRef = place(no);
+    sell(seller, noRef, "reject");
+    assertEquals("Out of buns", seen(no, noRef).path("reason").asString());
+
+    refused(404, call(courier, "GET", "/api/services/orders/" + order.get("id"), null)); // someone else's order
+    refused(404, call(customer, "GET", "/api/services/orders/F-999999", null));
+  }
+
+  @Test
+  void anOrderClosedByTheMigrationHasNoDeliveryTime() throws Exception {
+    var order = burger("delivery", "card");
+    String ref = place(order);
+    db.sql("update service_orders set status = 'delivered' where ref = ?::uuid").param(ref).update();
+    db.sql("insert into order_events (order_ref, from_status, to_status, actor_role, note) values (?::uuid, 'placed', 'delivered', 'system', 'Placed before the order flow')").param(ref).update();
+    assertTrue(seen(order, ref).path("deliveredAt").isNull());
+  }
+
+  /** The list and the single order say the same. */
+  JsonNode seen(Map<String, Object> order, String ref) throws Exception {
+    JsonNode one = call(customer, "GET", "/api/services/orders/" + order.get("id"), null).body();
+    assertEquals(find(call(customer, "GET", "/api/services/orders", null).body(), ref), one);
+    return one;
   }
 
   @Test

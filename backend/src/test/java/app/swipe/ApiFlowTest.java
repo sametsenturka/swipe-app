@@ -24,6 +24,7 @@ import tools.jackson.databind.ObjectMapper;
 class ApiFlowTest {
   @LocalServerPort int port;
   @Autowired ObjectMapper json;
+  @Autowired org.springframework.jdbc.core.simple.JdbcClient db;
   final HttpClient http = HttpClient.newHttpClient();
   String token;
 
@@ -46,6 +47,12 @@ class ApiFlowTest {
     b.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
     HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
     return new Res(r.statusCode(), r.body().isEmpty() ? json.createObjectNode() : json.readTree(r.body()));
+  }
+
+  /** Help refunds are only there for food that has been delivered; the way there is tested in FoodOrderFlowTest. */
+  void delivered(String id) throws Exception {
+    var me = java.util.UUID.fromString(call("GET", "/api/auth/me", null).body().path("id").asString());
+    assertEquals(1, db.sql("update service_orders set status = 'delivered' where user_id = ? and id = ?").params(me, id).update());
   }
 
   double mainTry(Res r) { return r.body().path("balances").path("main").path("TRY").asDouble(); }
@@ -107,6 +114,7 @@ class ApiFlowTest {
     assertEquals(156, ok.body().path("discount").asDouble(), 0.001);
     assertEquals(0, ok.body().path("promo").asDouble(), 0.001);
     assertEquals(12480.50 - 668.60, mainTry(ok), 0.001);
+    delivered("F-000501");
     Res r = call("POST", "/api/services/orders/F-000501/refund", java.util.Map.of("kind", "missing", "lines", java.util.List.of("a")));
     assertEquals(308, r.body().path("refunded").asDouble(), 0.001);
     // the code was not used up, and below ₺500 it is the one that counts
@@ -236,6 +244,7 @@ class ApiFlowTest {
     var o = new java.util.HashMap<String, Object>(java.util.Map.of("id", "F-000301", "store", "b-doner", "mode", "delivery", "tip", 0, "pay", "card", "plus", false,
         "lines", java.util.List.of(java.util.Map.of("k", "a", "item", "f13", "q", 2))));
     assertEquals(200, call("POST", "/api/services/orders", o).status());
+    delivered("F-000301");
     Res r = call("POST", "/api/services/orders/F-000301/refund", java.util.Map.of("kind", "missing", "lines", java.util.List.of("a")));
     assertEquals("card", r.body().path("to").asString(), r.body().toString());
     assertEquals(12480.50, call("GET", "/api/wallet", null).body().path("main").path("TRY").asDouble(), 0.001);
@@ -246,6 +255,7 @@ class ApiFlowTest {
     var o = new java.util.HashMap<String, Object>(java.util.Map.of("id", "F-000401", "store", "b-burger", "mode", "delivery", "tip", 0, "pay", "balance", "plus", false,
         "lines", java.util.List.of(java.util.Map.of("k", "a", "item", "f1", "q", 1, "opts", java.util.Map.of("Side", "Fries")))));
     double after = mainTry(call("POST", "/api/services/orders", o));
+    delivered("F-000401");
     Res first = call("POST", "/api/services/orders/F-000401/refund", java.util.Map.of("kind", "late"));
     assertEquals(29, first.body().path("refunded").asDouble(), 0.001);
     Res again = call("POST", "/api/services/orders/F-000401/refund", java.util.Map.of("kind", "late"));

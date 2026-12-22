@@ -89,9 +89,9 @@ const fees = st => { const cfg = SVC[st.svc]; const sub = cartSub(st.id); const 
 
 /* ───────── orders: stages advance with time so tracking is live without a server ───────── */
 const STAGE_MS = 18000;
-const orderStage = o => o.status === 'cancelled' ? -1 : Math.min(SVC[o.svc].stages.length - 1, Math.floor((NOW() - o.at) / (o.stageMs || STAGE_MS)));
-const orderDone = o => o.status === 'cancelled' || orderStage(o) >= SVC[o.svc].stages.length - 1;
-const activeOrders = () => S.orders.filter(o => !orderDone(o) && !o.sched);
+const orderStage = o => o.status === 'cancelled' ? -1 : o.srv ? foodStage(o) : Math.min(SVC[o.svc].stages.length - 1, Math.floor((NOW() - o.at) / (o.stageMs || STAGE_MS)));
+const orderDone = o => o.status === 'cancelled' || (o.srv ? ['delivered', 'rejected'].includes(o.srv.status) : orderStage(o) >= SVC[o.svc].stages.length - 1);
+const activeOrders = () => S.orders.filter(o => !orderDone(o) && (!o.sched || o.srv && o.srv.status !== 'placed')), orderOff = o => o.status === 'cancelled' || o.srv?.status === 'rejected'; /* o.srv: a food order's real status, see food.js */
 const etaMin = o => { const st = SVC[o.svc].stages.length - 1, left = Math.max(0, st * (o.stageMs || STAGE_MS) - (NOW() - o.at)); return Math.max(1, Math.round(o.etaMin * left / (st * (o.stageMs || STAGE_MS)))); }; const tagOf = k => API.tag(k, {stores:Object.values(STORES), items:Object.values(ITEMS)});
 
 /* ───────── UI building blocks ───────── */
@@ -160,7 +160,7 @@ document.addEventListener('click', e => { const t = e.target.closest('button,a')
 
 /* ───────── shared screens ───────── */
 const SVC_ORDER = ['food', 'express', 'market', 'ride', 'water', 'flowers'];
-R.home = () => { const act = activeOrders(); const lo = act[0];
+R.home = () => { const lo = justRejected() || activeOrders()[0];
   return `<div class="hdr"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div style="display:flex;align-items:flex-start;gap:8px"><a class="ic" href="/" aria-label="Back to swipe home">${ico(I.back, 2)}</a><div><span class="logo">swipe<i aria-hidden="true"></i></span>${addrBtn()}</div></div><div class="topr">${bellBtn()}</div></div>
   <h1 id="h1" tabindex="-1" class="vh">swipe services</h1>
   <button type="button" class="searchbtn" data-go="search">${ico(I.search)}Search food, groceries, products, rides</button>
@@ -174,8 +174,8 @@ R.home = () => { const act = activeOrders(); const lo = act[0];
   <a class="row" href="/invest/"><img class="appicon" src="/img/apps/invest.svg" alt="" width="40" height="40"><span class="main"><b>SwipeInvest</b><small>Shares, funds and options</small></span></a><a class="row" href="/crypto/"><img class="appicon" src="/img/apps/crypto.svg" alt="" width="40" height="40"><span class="main"><b>SwipeCrypto</b><small>Coins, staking and transfers</small></span></a></div>
   ${riskLine('Crypto prices move fast and are not protected by deposit insurance; you can lose all the money you put in.')}</div>${note()}`; };
 const liveCard = o => { const c = SVC[o.svc], st = orderStage(o), n = c.stages.length;
-  return `<button type="button" class="live" data-go="track/${o.id}"><small>${c.name} · ${esc(o.title)}</small><b>${c.stages[st][0]}${o.svc === 'market' ? '' : ' · ' + etaMin(o) + ' min'}</b><span class="pg" aria-hidden="true">${c.stages.map((_, i) => `<i class="${i <= st ? 'on' : ''}"></i>`).join('')}</span><span class="vh">Step ${st + 1} of ${n}</span></button>`; };
-const reorderRows = () => { const done = S.orders.filter(o => orderDone(o) && o.status !== 'cancelled' && o.lines).slice(0, 3);
+  return `<button type="button" class="live" data-go="track/${o.id}"><small>${c.name} · ${esc(o.title)}</small><b>${o.srv ? foodHead(o) + (foodMin(o) ? ' · ' + foodMin(o) + ' min' : '') : c.stages[st][0] + (o.svc === 'market' ? '' : ' · ' + etaMin(o) + ' min')}</b><span class="pg" aria-hidden="true">${c.stages.map((_, i) => `<i class="${i <= st ? 'on' : ''}"></i>`).join('')}</span>${st < 0 ? '' : `<span class="vh">Step ${st + 1} of ${n}</span>`}</button>`; };
+const reorderRows = () => { const done = S.orders.filter(o => orderDone(o) && !orderOff(o) && o.lines).slice(0, 3);
   /* finished orders only; the section is hidden when there are none */
   const rows = done.map(o => [o.svc, o.store, STORES[o.store].n, o.lines.map(l => ITEMS[l.item].n).slice(0, 2).join(', ') + ' · ' + tl0(o.total)]);
   return rows.map(([svc, sid, n, d]) => `<button type="button" class="row" data-go="store/${sid}"><span class="tk" aria-hidden="true">${ico(I[svc])}</span><span class="main"><b>${esc(n)}</b><small>${esc(d)}</small></span></button>`).join(''); };
@@ -281,7 +281,7 @@ on('tip', v => { CO.tip = +v; rerender(); });
 RADIO.drop = v => { CO.dropoff = v; rerender(); };
 after.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc];
   $('promo')?.addEventListener('input', e => { CO.promo = e.target.value.toUpperCase(); });
-  $('promoGo')?.addEventListener('click', () => { const v = CO.promo.trim(); if (!v) return showErr('promo', 'Enter a code.'); if (v !== 'SWIPE50') { CO.promoOk = null; return showErr('promo', 'This code is not valid or has expired.'); } if (S.orders.some(o => o.svc === st.svc && o.promo)) return showErr('promo', 'This code is for your first order in this service.'); CO.promoOk = {v:50, l:'₺50 off'}; rerender(); });
+  $('promoGo')?.addEventListener('click', () => { const v = CO.promo.trim(); if (!v) return showErr('promo', 'Enter a code.'); if (v !== 'SWIPE50') { CO.promoOk = null; return showErr('promo', 'This code is not valid or has expired.'); } if (S.orders.some(o => o.svc === st.svc && o.promo && o.srv?.status !== 'rejected')) return showErr('promo', 'This code is for your first order in this service.'); CO.promoOk = {v:50, l:'₺50 off'}; rerender(); });
   cfg.afterCheckout && cfg.afterCheckout(st);
   $('place').addEventListener('click', async () => { if (CO.when === 'later' && !CO.slot && cfg.timing !== false) { showErr('slot', 'Choose a time.'); return $('slotErr').scrollIntoView({block:'center'}); }
     if (cfg.validate) { const bad = cfg.validate(st); if (bad) return; }
@@ -291,32 +291,34 @@ after.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc];
     if (S.sim.noCouriers && CO.mode !== 'pickup' && CO.when === 'now') { openSheet(`<h2 id="sheetT">No couriers nearby right now</h2><p class="body">Demand is high in ${esc(ADDR().area)}. Nothing was charged. You can schedule for later or pick it up yourself.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" data-close>Choose a time</button></div>`); return; }
     const oid = rid(cfg.prefix || 'S'), pb = $('place'); pb.disabled = true;
     const srv = await API.cmd('/api/services/orders', {id:oid, store:id, lines:S.carts[id].map(l => ({k:l.k, item:l.item, q:l.q, opts:l.opts || {}, note:l.note || ''})), mode:CO.mode, tip:CO.tip || 0,
-      promoCode:CO.promoOk ? CO.promo.trim() : null, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, plus:!!S.plus, total:Math.round(tot * 100) / 100, extra:CO.extra}, showErr);
+      promoCode:CO.promoOk ? CO.promo.trim() : null, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, plus:!!S.plus, total:Math.round(tot * 100) / 100, extra:CO.extra,
+      ...(st.svc === 'food' && CO.mode !== 'pickup' ? {address:[ADDR().line, ADDR().area, ADDR().note].filter(Boolean).join(', ')} : {})}, showErr);
     pb.disabled = false; if (!srv) return;
     if (S.pay === 'balance') S.balance -= tot;
     const o = {id:oid, svc:st.svc, store:id, title:st.n, lines:structuredClone(S.carts[id]), sub:f.sub, del, fees:f.small + f.service + f.bag, tip:CO.tip || 0, promo, off, total:tot,
       at:NOW(), etaMin:st.eta[1], mode:CO.mode, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, addr:ADDR().label + ', ' + ADDR().area, status:'placed', extra:structuredClone(CO.extra), stageMs:cfg.stageMs};
+    if (st.svc === 'food' && srv.ref) o.srv = {status:'placed', reason:null, courier:null, deliveredAt:null, refunded:0};
     S.points += Math.floor(tot * (S.plus ? 0.05 : 0.02)); S.orders.unshift(o); delete S.carts[id];
     S.inbox.unshift({id:'n' + NOW(), t:`${cfg.name}: order placed`, d:`${st.n} · ${tl(tot)}`, go:'track/' + o.id, read:false}); save(); CO = {}; location.hash = 'track/' + o.id; }); };
 
 /* tracking */
 R.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return bar('Order') + '<p class="empty">This order is no longer available.</p>';
   const cfg = SVC[o.svc]; if (cfg.trackView) return cfg.trackView(o); const st = orderStage(o); const done = orderDone(o);
-  const head = o.status === 'cancelled' ? 'Cancelled' : o.sched ? 'Scheduled' : cfg.stages[st][0];
-  const sub = o.status === 'cancelled' ? 'Your money is back in your SwipeFinance balance.' : o.sched ? `For ${slotText(o.sched)}. We remind you an hour before.` : done ? cfg.doneText(o) : cfg.stages[st][1] + (o.svc === 'market' ? '' : ` · about ${etaMin(o)} min`);
+  const head = o.srv ? foodHead(o) : o.status === 'cancelled' ? 'Cancelled' : o.sched ? 'Scheduled' : cfg.stages[st][0];
+  const sub = o.srv ? foodSub(o) : o.status === 'cancelled' ? 'Your money is back in your SwipeFinance balance.' : o.sched ? `For ${slotText(o.sched)}. We remind you an hour before.` : done ? cfg.doneText(o) : cfg.stages[st][1] + (o.svc === 'market' ? '' : ` · about ${etaMin(o)} min`);
   return bar(o.svc === 'market' ? 'Order details' : 'Your order', `<button class="ic" type="button" data-go="help/${o.id}" aria-label="Help with this order">${ico(I.help)}</button>`) +
   `<div class="pad"><h2 class="h" aria-live="polite" id="tHead">${head}</h2><p class="body" id="tSub">${sub}</p>
-  ${!done && !o.sched && o.status !== 'cancelled' ? `<ol class="tl">${cfg.stages.map((s, i) => `<li class="${i <= st ? 'done' : ''}"><b>${s[0]}</b><small>${i < st ? 'Done' : i === st ? 'Now' : 'Next'}</small></li>`).join('')}</ol>` : ''}
+  ${!done && (!o.sched || o.srv && o.srv.status !== 'placed') ? `<ol class="tl">${(o.srv ? foodStages(o) : cfg.stages).map((s, i) => `<li class="${i <= st ? 'done' : ''}"><b>${s[0]}</b><small>${i < st ? 'Done' : i === st ? 'Now' : 'Next'}</small></li>`).join('')}</ol>` : ''}
   ${cfg.trackExtras ? cfg.trackExtras(o, st) : ''}
   <div class="sh"><h2>${esc(o.title)}</h2></div>${kvl([['Order number', o.id], ...(o.lines || []).map(l => [esc(l.q + ' × ' + ITEMS[l.item].n), tl(unitPrice(l) * l.q)]), o.del ? ['Delivery', tl(o.del)] : null, o.fees ? ['Fees', tl(o.fees)] : null, o.tip ? ['Tip', tl(o.tip)] : null, o.promo ? ['Promo', '−' + tl(o.promo)] : null, offRow(o.title, o.off), ['Paid with', PAYS().find(p => p[0] === o.pay)[1]], ['Total', tl(o.total), 1]])}
-  ${done && o.status !== 'cancelled' ? `<div class="dock2"><button type="button" class="btn secondary" data-go="help/${o.id}">Report a problem</button>${o.rated ? '' : `<button type="button" class="btn primary" data-go="rate/${o.id}">Rate order</button>`}</div>` : ''}
-  ${!done && o.status !== 'cancelled' && (st === 0 || o.sched) ? `<button type="button" class="btn secondary full" id="cancelBtn" aria-haspopup="dialog" style="margin-top:16px">Cancel order</button>` : ''}
+  ${done && !orderOff(o) ? `<div class="dock2"><button type="button" class="btn secondary" data-go="help/${o.id}">Report a problem</button>${o.rated ? '' : `<button type="button" class="btn primary" data-go="rate/${o.id}">Rate order</button>`}</div>` : ''}
+  ${(o.srv ? o.srv.status === 'placed' : !done && (st === 0 || o.sched)) ? `<button type="button" class="btn secondary full" id="cancelBtn" aria-haspopup="dialog" style="margin-top:16px">Cancel order</button>` : ''}
   ${done && o.lines ? `<button type="button" class="btn quiet full" data-reorder="${o.id}" style="margin-top:8px">Order again</button>` : ''}</div>${note()}`; };
 const slotText = v => { const [d, h] = String(v).split('-'); return isNaN(+h) ? v : `${d === '0' ? 'today' : 'tomorrow'} ${h}:00–${+h + 1}:00`; };
 after.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return; if (SVC[o.svc].trackView) return SVC[o.svc].afterTrack(o); let last = orderStage(o);
-  TICK = setInterval(() => { const s = orderStage(o); if (s !== last) { last = s; rerender(); } else { const e = $('tSub'); if (e && !orderDone(o) && !o.sched && o.svc !== 'market') e.textContent = SVC[o.svc].stages[s][1] + ` · about ${etaMin(o)} min`; } }, 3000);
+  if (o.srv) followFood(o); else TICK = setInterval(() => { const s = orderStage(o); if (s !== last) { last = s; rerender(); } else { const e = $('tSub'); if (e && !orderDone(o) && !o.sched && o.svc !== 'market') e.textContent = SVC[o.svc].stages[s][1] + ` · about ${etaMin(o)} min`; } }, 3000);
   $('cancelBtn')?.addEventListener('click', () => { openSheet(`<h2 id="sheetT">Cancel this order?</h2><p class="body">${esc(o.title)} · ${tl(o.total)}. ${o.sched ? 'Nothing has been prepared yet.' : 'The store has not started on it yet, so you get all of it back.'} The money goes back to where you paid from.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" id="cYes">Cancel order</button><button type="button" class="btn secondary" data-close>Keep order</button></div>`);
-    $('cYes').addEventListener('click', async () => { if (!(await API.cmd('/api/services/orders/' + o.id + '/cancel', {}, showErr, {softMissing:true}))) return; o.status = 'cancelled'; if (o.pay === 'balance') S.balance += o.total; save(); closeSheet(); say('Order cancelled. ' + tl(o.total) + ' refunded'); rerender(); }); });
+    $('cYes').addEventListener('click', async () => { if (!(await API.cmd('/api/services/orders/' + o.id + '/cancel', {}, showErr, {softMissing:true}))) { if (o.srv) { closeSheet(); askFood(o.id); } return; } o.status = 'cancelled'; if (o.srv) foodCancelled(o); if (o.pay === 'balance') S.balance += o.total; save(); closeSheet(); say('Order cancelled. ' + (o.srv ? foodRefund(o) : tl(o.total) + ' refunded')); rerender(); }); });
   SVC[o.svc].afterTrack && SVC[o.svc].afterTrack(o); };
 on('reorder', id => { const o = S.orders.find(x => x.id === id); o.lines.forEach(l => addLine(l.item, l.q, l.opts, l.note)); say('Added to your basket'); go('cart/' + o.store); });
 
@@ -338,6 +340,7 @@ after.rate = id => { $('rateGo').addEventListener('click', () => { if (!RT.s) re
 /* help: report an issue per item, instant refund to balance (Uber Eats / Getir style) */
 let HP = {};
 R.help = id => { const o = S.orders.find(x => x.id === id); HP = HP.id === id ? HP : {id, kind:null, items:{}};
+  if (o.srv && o.srv.status !== 'delivered') return foodHelpLater(o);
   const kinds = SVC[o.svc].helpKinds || [['missing', 'Missing item'], ['wrong', 'Wrong item'], ['quality', 'Quality or damaged'], ['late', 'Very late'], ['other', 'Something else']];
   return bar('Help with this order') + `<div class="pad"><h2 class="h">What went wrong?</h2><p class="body">${esc(o.title)} · ${o.id}</p><div role="radiogroup" aria-label="Problem">${kinds.map(([k, l]) => radio('hk', k, HP.kind, l)).join('')}</div>
   ${HP.kind && HP.kind !== 'late' && HP.kind !== 'other' && o.lines ? `<div class="sh"><h2>Which items?</h2></div>${o.lines.map(l => `<label class="check" style="border-bottom:1px solid var(--line);margin:0"><input type="checkbox" data-hi="${l.k ? esc(l.k) : l.item}"${HP.items[l.k] ? ' checked' : ''}><span style="flex:1">${esc(l.q + ' × ' + ITEMS[l.item].n)}</span><span class="mute">${tl(unitPrice(l) * l.q)}</span></label>`).join('')}` : ''}
@@ -347,7 +350,7 @@ R.help = id => { const o = S.orders.find(x => x.id === id); HP = HP.id === id ? 
   <div class="dock"><button type="button" class="btn primary" id="helpGo">Send</button></div>`; };
 RADIO.hk = v => { HP.kind = v; rerender(); };
 after.help = id => { sheet.dataset.ctx = id; document.querySelectorAll('[data-hi]').forEach(c => c.addEventListener('change', () => { HP.items[c.dataset.hi] = c.checked; }));
-  $('helpGo').addEventListener('click', async () => { const o = S.orders.find(x => x.id === id); if (!HP.kind) return showErr('help', 'Choose what went wrong.');
+  $('helpGo')?.addEventListener('click', async () => { const o = S.orders.find(x => x.id === id); if (!HP.kind) return showErr('help', 'Choose what went wrong.');
     const sel = (o.lines || []).filter(l => HP.items[l.k]); if (['missing', 'wrong', 'quality'].includes(HP.kind) && !sel.length) return showErr('help', 'Choose at least one item.');
     const amt = HP.kind === 'late' ? Math.min(o.del || 0, o.total) : sel.reduce((a, l) => a + unitPrice(l) * l.q, 0);
     const srv = await API.cmd('/api/services/orders/' + o.id + '/refund', {kind:HP.kind, lines:sel.map(l => l.k)}, showErr, {softMissing:true}); if (!srv) return;
@@ -377,13 +380,73 @@ SVC.food = {name:'Food', home:'food', prefix:'F', tag:() => tagOf('food'), plusF
   legal:'Allergy? Tell the restaurant in the item note and check with them; we cannot promise any dish is free from allergens.',
   cartExtras:st => `<div class="sh"><h2>Extras</h2></div>${sw('utensils', 'Cutlery and napkins', 'Off by default to cut waste', S.utensils)}
     <button type="button" class="row" data-go="group/${st.id}"><span class="tk" aria-hidden="true">${ico(I.users)}</span><span class="main"><b>${GROUP && GROUP.store === st.id ? 'Group order is open' : 'Start a group order'}</b><small>${GROUP && GROUP.store === st.id ? pl(GROUP.people.length, 'person', 'people') + ' added items' : 'Share a link, everyone adds their own food'}</small></span></button>`,
-  trackExtras:(o, st) => o.mode === 'pickup' ? `<div class="card" style="margin-bottom:12px"><small>Pick up at</small><b>${esc(STORES[o.store].n)}</b><small class="d">${esc(STORES[o.store].addr)}. Show order number ${o.id.slice(-4)} at the counter.</small></div>` :
-    st >= 2 && !orderDone(o) ? courierCard('Emre', 'Scooter · 34 ABC 12', 4.9) : o.extra.dropPhoto || (orderDone(o) && o.dropoff === 'leave') ? '<p class="body">Left at the door. Photo sent to your notifications.</p>' : '',
-  afterTrack:o => { $('chatC')?.addEventListener('click', () => courierChat('Emre', ['I picked up your order, on my way.', 'Please leave it at the door', 'Ring the bell, please', 'I am coming down'])); }
+  trackExtras:(o, st) => orderOff(o) ? '' : o.mode === 'pickup' ? `<div class="card" style="margin-bottom:12px"><small>Pick up at</small><b>${esc(STORES[o.store].n)}</b><small class="d">${esc(STORES[o.store].addr)}. Show order number ${o.id.slice(-4)} at the counter.</small></div>` :
+    st >= 2 && !orderDone(o) ? foodCourier(o) : o.extra.dropPhoto || (orderDone(o) && o.dropoff === 'leave') ? '<p class="body">Left at the door. Photo sent to your notifications.</p>' : ''
 };
 const courierCard = (n, v, r) => `<div class="card" style="margin-bottom:12px"><div class="driver"><span class="av" aria-hidden="true">${n[0]}</span><div style="flex:1"><b style="margin:0">${n}</b><small class="d">${v} · ★ ${r}</small></div>
   <button class="ic" type="button" id="chatC" aria-haspopup="dialog" aria-label="Message ${n}">${ico(I.chat)}</button><button class="ic" type="button" data-msg="Calling ${n} through a hidden number" aria-label="Call ${n}">${ico(I.phone)}</button></div></div>`;
 let GROUP = null;
+
+/* ───────── the real status of a food order ─────────
+   o.srv = {status, reason, courier, deliveredAt, refunded} is the server's word on it, kept with the order so every screen says
+   the same and the last known status stays when the connection drops. Orders the server does not know (samples from
+   ?demo=full, the offline prototype) have no o.srv and go on with the timer, like the other services.
+   reason and courier are written by other people: always through esc(). */
+const foodStages = o => o.mode === 'pickup' ? [['Order sent'], ['Preparing'], ['Ready to collect'], ['Picked up']] : SVC.food.stages;
+const foodStage = o => ({placed:0, accepted:1, ready:o.mode === 'pickup' ? 2 : 1, picked_up:2, delivered:3})[o.srv.status] ?? -1;
+const dayNo = t => Math.floor((t + 3 * 3600e3) / 864e5); // Istanbul days
+/* the slot was chosen on the day of the order, so "tomorrow" becomes "today" a day later */
+const foodSlot = o => { const [d, h] = String(o.sched).split('-'); if (!/^\d+$/.test(d) || !/^\d+$/.test(h)) return esc(o.sched);
+  const off = dayNo(o.at) + +d - dayNo(NOW()); return `${off === 0 ? 'today' : off === 1 ? 'tomorrow' : dayLabel(off)} ${h}:00–${+h + 1}:00`; };
+const foodHead = o => { const s = o.srv.status; return s === 'cancelled' ? 'Cancelled' : s === 'rejected' ? 'Rejected' : o.sched && s === 'placed' ? 'Scheduled' : o.sched && s === 'accepted' ? 'Accepted for ' + foodSlot(o) : foodStages(o)[foodStage(o)][0]; };
+/* minutes left by the store's own estimate; 0 when it is planned for later or the estimate has passed */
+const foodMin = o => o.sched || orderDone(o) || o.srv.status === 'ready' && o.mode === 'pickup' ? 0 : Math.max(0, Math.ceil(o.etaMin - (NOW() - o.at) / 60000));
+const foodRefund = o => { const v = tl(o.total - (o.srv.refunded || 0)); return o.pay === 'balance' ? v + ' is back in your SwipeFinance balance.' : o.pay === 'card' ? v + ' goes back to your card in 3–5 working days.' : 'You were not charged.'; };
+const foodSub = o => { const s = o.srv, who = s.courier && esc(s.courier), slot = o.sched ? 'For ' + foodSlot(o) + '. ' : '';
+  if (s.status === 'rejected') return `${s.reason ? `The restaurant said: “${esc(s.reason)}”. ` : 'The restaurant could not take your order. '}${foodRefund(o)}`;
+  if (s.status === 'cancelled') return foodRefund(o);
+  if (s.status === 'delivered') return (o.mode === 'pickup' ? 'Picked up' : 'Delivered') + (s.deliveredAt ? ' at ' + hm(s.deliveredAt) : '') + '. Enjoy your meal.';
+  const t = s.status === 'placed' ? 'Waiting for the restaurant to accept' : s.status === 'accepted' ? (o.sched ? 'The restaurant has accepted your order' : 'The restaurant is cooking your order') :
+    s.status === 'picked_up' ? (who ? who + ' has your order' : 'Your courier picked it up') : o.mode === 'pickup' ? 'Your order is waiting for you at the restaurant' : who ? 'Packed. ' + who + ' is coming to collect it' : 'Packed and waiting for a courier';
+  return (s.status === 'accepted' ? '' : slot) + t + (foodMin(o) ? ` · about ${foodMin(o)} min` : o.sched ? '.' : ''); };
+const foodCourier = o => { const n = esc(o.srv?.courier || ''); return `<div class="card" style="margin-bottom:12px"><div class="driver"><span class="av" aria-hidden="true">${n ? esc([...o.srv.courier][0]) : ico(I.user)}</span><div style="flex:1"><b style="margin:0">${n || 'Your courier'}</b><small class="d">On the way to you</small></div></div></div>`; };
+/* help before the food is there: the server refunds only delivered orders */
+const foodHelpLater = o => bar('Help with this order') + `<div class="pad"><h2 class="h">${orderOff(o) ? foodHead(o) : 'Not delivered yet'}</h2><p class="body">${esc(o.title)} · ${o.id}</p>
+  <p class="body">${orderOff(o) ? foodSub(o) : 'You can report a missing or wrong item here once your order is delivered.' + (o.srv.status === 'placed' ? ' Until the restaurant accepts it, you can cancel it on the order page.' : '')}</p>
+  <div class="sh"><h2>Other help</h2></div><div class="list"><button type="button" class="row" data-sheet="chat"><span class="tk" aria-hidden="true">${ico(I.chat)}</span><span class="main"><b>Chat with support</b><small>Usually answers in 2 minutes, 24/7</small></span></button></div></div>${note()}`;
+
+/* asking the server: every 4 seconds on the tracking page, every 15 on Home and Activity while a food order is open.
+   One request at a time, none while the page is hidden, and nothing is saved or repainted unless something changed. */
+let asking = false, foodGen = 0;
+const openFood = () => S.orders.some(o => o.srv && !orderDone(o));
+/* a rejection is told once per order: the id is the order's own, so a reload, another tab or the swipe home can not repeat it.
+   rejAt is when the customer's app first heard; the home cards show the rejection for two minutes from then. */
+const tellRejected = o => { o.rejAt = NOW(); const id = 'rej-' + o.id; if (!S.inbox.some(n => n.id === id)) S.inbox.unshift({id, t:'Food: order rejected', d:`${o.title} · see why and where your money is`, go:'track/' + o.id, read:false}); };
+const justRejected = () => S.orders.find(o => o.srv?.status === 'rejected' && NOW() - (o.rejAt || 0) < 120000);
+const takeFood = rows => { const ids = []; let money = false;
+  for (const j of rows) { const o = j.svc === 'food' && S.orders.find(x => x.id === j.id); if (!o) continue;
+    const n = {status:j.status, reason:j.reason ?? null, courier:j.courier ?? null, deliveredAt:j.deliveredAt ? Date.parse(j.deliveredAt) : null, refunded:+j.refunded || 0}, was = o.srv;
+    if (was && Object.keys(n).every(k => (was[k] ?? null) === n[k])) continue;
+    o.srv = n; o.status = n.status === 'cancelled' ? 'cancelled' : 'placed'; ids.push(o.id);
+    if (n.status === 'rejected' && was?.status !== 'rejected') tellRejected(o);
+    if (was && was.status !== n.status && ['rejected', 'cancelled'].includes(n.status)) money = true; }
+  return {ids, money}; };
+const askFood = async id => { if (asking || !API.online || !API.ready || document.hidden) return; asking = true; const gen = foodGen;
+  try { const r = await API.req('GET', '/api/services/orders' + (id ? '/' + encodeURIComponent(id) : '')); if (gen !== foodGen) return; // answered before a cancel went through
+    const {ids, money} = takeFood([].concat(r)); if (!ids.length) return;
+    if (money) await API.req('GET', '/api/state/svc').then(s => { API.overlay = {...API.overlay, balances:s.balances}; }).catch(() => {}); // the refund
+    save(); const [r0, arg] = (location.hash.slice(1) || 'home').split('/');
+    if (['home', 'orders', 'inbox'].includes(r0) || ['track', 'help'].includes(r0) && ids.includes(decodeURIComponent(arg || ''))) rerender(); // other screens may hold typed text
+  } catch (e) { /* no connection: the last known status stays */ } finally { asking = false; } };
+const foodCancelled = o => { foodGen++; o.srv.status = 'cancelled'; };
+const followFood = o => { if (orderDone(o)) return; let shown = foodSub(o); askFood(o.id);
+  TICK = setInterval(() => { askFood(o.id); const t = foodSub(o), e = $('tSub'); if (e && t !== shown) { shown = t; e.innerHTML = t; } }, 4000); };
+const onLists = () => ['home', 'orders'].includes(ROUTE.split('/')[0]);
+setInterval(() => { if (onLists() && openFood()) askFood(); }, 15000);
+setInterval(() => { const c = ROUTE === 'home' && document.querySelector('.live'); if (c && !justRejected() && S.orders.some(o => 'track/' + o.id === c.dataset.go && o.srv?.status === 'rejected')) rerender(); }, 5000); // its two minutes are over
+addEventListener('hashchange', () => { if (onLists() && openFood()) askFood(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden || !openFood()) return; if (onLists()) askFood(); else if (ROUTE.startsWith('track/')) askFood(decodeURIComponent(ROUTE.slice(6))); });
+API.whenReady().then(() => { if (S.orders.some(o => o.svc === 'food' && !(o.srv && orderDone(o)))) askFood(); });
 
 addStore({id:'b-burger', svc:'food', n:'Burger Yard', mono:'BY', cuisine:'Burgers', area:'Moda', addr:'Moda Caddesi 12, Kadıköy', rating:4.7, reviews:2841, eta:[20, 30], fee:29, min:200, price:2, diet:['halal'], offer:'20% off orders over ₺500', deal:{pct:20, min:500}, pickup:false, hours:'11:00–01:00', items:[
   {id:'f1', sec:'Popular', n:'Smash burger', d:'Two smashed beef patties, cheddar, pickles, house sauce', price:385, pop:1, rate:96, opts:[{n:'Side', req:1, c:[['No side', 0], ['Fries', 65], ['Sweet potato fries', 85]]}, {n:'Extras', max:3, c:[['Extra patty', 110], ['Bacon (beef)', 60], ['Jalapeños', 20]]}]},
@@ -825,9 +888,9 @@ after.rate = id => { _afterRate(id); const o = S.orders.find(x => x.id === id); 
   $('rateGo').addEventListener('click', async () => { const t = (o.rated && o.rated.tip) || 0; if (t && !o.tip) { if (!(await API.cmd('/api/services/rides/' + o.id + '/change', {tip:t}, showErr, {softMissing:true}))) return; o.tip = t; if (o.pay === 'balance') S.balance -= t; save(); } }); };
 /* Activity, one search, account, addresses, swipe+, notifications */
 let ACTF = 'all';
-R.orders = () => { const L = S.orders.filter(o => ACTF === 'all' || o.svc === ACTF); const act = L.filter(o => !orderDone(o) || o.sched && o.status !== 'cancelled'), past = L.filter(o => !act.includes(o));
-  const row = o => { const c = SVC[o.svc]; const st = o.status === 'cancelled' ? 'Cancelled' : o.sched ? 'Scheduled' : orderDone(o) ? (o.svc === 'ride' ? 'Completed' : 'Delivered') : c.stages[orderStage(o)]?.[0] || 'Finding driver';
-    return `<button type="button" class="row" data-go="track/${o.id}"><span class="tk" aria-hidden="true">${ico(I[o.svc])}</span><span class="main"><b>${esc(o.title)}</b><small>${c.name} · ${new Date(o.at + 3 * 3600e3).toISOString().slice(5, 10).split('-').reverse().join('/')} · ${o.id}</small></span><span class="val"><b>${tl(o.total)}</b><small class="stt ${o.status === 'cancelled' ? 'cancelled' : orderDone(o) ? 'filled' : 'open'}">${st}</small></span></button>`; };
+R.orders = () => { const L = S.orders.filter(o => ACTF === 'all' || o.svc === ACTF); const act = L.filter(o => !orderDone(o) || o.sched && !o.srv && o.status !== 'cancelled'), past = L.filter(o => !act.includes(o));
+  const row = o => { const c = SVC[o.svc]; const st = o.srv ? (o.sched && o.srv.status === 'accepted' ? 'Accepted' : foodHead(o)) : o.status === 'cancelled' ? 'Cancelled' : o.sched ? 'Scheduled' : orderDone(o) ? (o.svc === 'ride' ? 'Completed' : 'Delivered') : c.stages[orderStage(o)]?.[0] || 'Finding driver';
+    return `<button type="button" class="row" data-go="track/${o.id}"><span class="tk" aria-hidden="true">${ico(I[o.svc])}</span><span class="main"><b>${esc(o.title)}</b><small>${c.name} · ${new Date(o.at + 3 * 3600e3).toISOString().slice(5, 10).split('-').reverse().join('/')} · ${o.id}${o.srv && o.sched && !orderDone(o) ? ' · for ' + foodSlot(o) : ''}</small></span><span class="val"><b>${tl(o.total)}</b><small class="stt ${orderOff(o) ? 'cancelled' : orderDone(o) ? 'filled' : 'open'}">${st}</small></span></button>`; };
   return top('Activity') + `<div class="pad"><div class="chips" role="group" aria-label="Filter by service" style="margin-top:8px">${[['all', 'All'], ...SVC_ORDER.map(k => [k, SVC[k].name])].map(([k, l]) => `<button type="button" class="chip" data-actf="${k}" aria-pressed="${ACTF === k}">${l}</button>`).join('')}</div>
   ${act.length ? `<div class="sh"><h2>In progress</h2></div><div class="list">${act.map(row).join('')}</div>` : ''}
   <div class="sh"><h2>Past</h2></div><div class="list">${past.map(row).join('') || '<p class="empty">Your orders and trips from every swipe service show up here.</p>'}</div></div>${note()}`; };
@@ -894,7 +957,7 @@ on('note', id => { const n = S.inbox.find(x => x.id === id); n.read = true; save
 { const m = document.querySelector('meta[name="ds-proper-nouns"]'); const extra = new Set();
   const add = t => String(t).split(/[\s,·]+/).forEach(w => { if (/^[A-ZÇĞİÖŞÜ]/.test(w)) extra.add(w.replace(/[^\wÇĞİÖŞÜçğıöşü]/g, '')); });
   Object.values(STORES).forEach(s => add(s.n)); Object.values(SELLERS).forEach(s => add(s.n)); Object.keys(PLACES).forEach(add); S.addrs.forEach(a => { add(a.label); add(a.area); });
-  ['Erikli', 'Hayat', 'Sırma', 'Sütaş', 'Mum', 'Elif', 'Can', 'Deniz', 'Emre', 'Selin', 'Murat', 'Samet', 'Ayşe', 'Mert', 'Zeynep', 'Q', 'Android', 'Bluetooth', 'XL', 'XS', 'S', 'M', 'L', 'Comfort', 'Assist', 'Ride', 'Taxi', 'Express', 'Food', 'Market', 'Water', 'Flowers', 'Activity', 'Search', 'Home', 'Pro', 'USB', 'C'].forEach(w => extra.add(w));
+  ['Erikli', 'Hayat', 'Sırma', 'Sütaş', 'Mum', 'Elif', 'Can', 'Deniz', 'Selin', 'Murat', 'Samet', 'Ayşe', 'Mert', 'Zeynep', 'Q', 'Android', 'Bluetooth', 'XL', 'XS', 'S', 'M', 'L', 'Comfort', 'Assist', 'Ride', 'Taxi', 'Express', 'Food', 'Market', 'Water', 'Flowers', 'Activity', 'Search', 'Home', 'Pro', 'USB', 'C'].forEach(w => extra.add(w));
   extra.forEach(w => PN.add(w));
   m.content += ',' + [...extra].filter(Boolean).join(','); }
 /* ?demo=full seeds baskets and orders in every state, for demos and tests */

@@ -35,7 +35,7 @@ Each app keeps one JSON document per user (`app_state`): addresses, baskets, wat
 | --- | --- | --- |
 | Place a services order | `POST /api/services/orders` | Items belong to the store and are in stock, option names and limits, per-item maximum, price from the catalogue, delivery, per-seller shipping, small-order, service and bag fees, tip from the allowed list, SWIPE50 once per service, store offers, total matches, pay at door only where allowed, balance |
 | Cancel | `POST /api/services/orders/{id}/cancel` | Food: only while `placed`. Other services: only before the store starts (first stage) or when scheduled; rides: free in the first 2 minutes, then ₺40 |
-| Help refund | `POST /api/services/orders/{id}/refund` | Only items in the order, each once, never more than paid |
+| Help refund | `POST /api/services/orders/{id}/refund` | Only items in the order, each once, never more than paid; food only once it is `delivered` |
 | Ride | `POST /api/services/rides`, `/rides/{id}/change` | Fare recomputed (distance, time, stops, type, surge), cash only for taxis, tip once |
 | Transfer | `POST /api/finance/transfers` | Amount, IBAN mod-97, ₺100,000 FAST limit, balance |
 | Bills, top-ups, QR, card top-up | `/api/finance/bills/{id}/pay`, `/topups`, `/qr`, `/add-money` | Bill amount from the database, pays once; top-up amounts and number format; QR ≤ ₺5,000; card top-ups ≤ ₺50,000 a day |
@@ -69,7 +69,9 @@ V7 marks food orders from before this flow as `delivered`, except those planned 
 
 To try it locally, start with `SPRING_PROFILES_ACTIVE=dev`: `DevPeople` makes `seller@example.com` (Burger Yard, Ocakbaşı Kadıköy), `courier1@example.com` and `courier2@example.com`; the password is in that class. It does nothing unless the database is on this machine.
 
-The web app does not show these statuses yet (its stages are timed in the page) and does not send the delivery `address`, so couriers see it as empty.
+The customer reads it from `GET /api/services/orders` (all) and `GET /api/services/orders/{id}` (one), which for food also give `reason` (why it was rejected), `courier` (first name only) and `deliveredAt`. The web app keeps that answer with the order as `srv`, and Activity, the tracking page and both home pages show it (`food.js`, `swipe-home.html`). It asks every 4 seconds on the tracking page and every 15 on the others while a food order is open: one request at a time, not while hidden, and it saves and repaints only when something changed. Food orders the server does not know (`?demo=full`) and all other services are still timed in the page. `reason` and `courier` are written by other people, so they always go through `esc()`. The first time either page hears of a rejection it adds one note to the inbox (id `rej-<order>`, so it can not repeat) and the home cards show "Rejected" for two minutes.
+
+`frontend/build.sh` cuts the SwipeFinance kit out of `core.js` by line number (1–39 and 96–158): do not add or remove lines before line 158 there.
 
 Errors come back as RFC 9457 problems with `field` and a sentence; the page shows them under that field, the same way as its own checks.
 
@@ -88,4 +90,4 @@ Errors come back as RFC 9457 problems with `field` and a sentence; the page show
 ## Next
 
 1. Native screens in the Expo app against the same API.
-2. Show the server's food order status in the web app and send the delivery address; seller and courier screens; push notifications.
+2. Seller and courier screens; real statuses for the other services; push notifications.

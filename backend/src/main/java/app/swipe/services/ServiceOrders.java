@@ -167,6 +167,10 @@ public class ServiceOrders {
     var o = order(user, id);
     if ("cancelled".equals(o.status)) throw ApiException.conflict("cancelled", "This order was cancelled and refunded.");
     if ("rejected".equals(o.status)) throw ApiException.conflict("rejected", "The store rejected this order and it was refunded.");
+    // Food has a real status: a problem with it can only be reported once it is there. Before that the store can still reject it.
+    if ("food".equals(o.svc) && !"delivered".equals(o.status)) {
+      throw new ApiException(HttpStatus.CONFLICT, "not_delivered", "help", "You can report a problem once your order is delivered.");
+    }
     BigDecimal amt;
     if ("late".equals(kind)) {
       // once per order: the flag flips in the same statement that checks it
@@ -240,11 +244,36 @@ public class ServiceOrders {
     return switch (type) { case "comfort" -> "Comfort"; case "xl" -> "XL"; case "taxi" -> "Taxi"; case "wait" -> "Wait and save"; case "assist" -> "Assist"; default -> "Ride"; };
   }
 
+  /**
+   * What the customer sees of an order. For food also why the store rejected it, the first name of the courier who has it
+   * and when it was delivered; null for the other services. Orders closed by the V7 migration have no known delivery time.
+   */
+  private static final String CUSTOMER_VIEW = """
+      select o.id, o.svc, o.title, o.total, o.refunded, o.status, o.pay, o.placed_at, o.ref,
+        case when o.status = 'rejected' then (select e.note from order_events e where e.order_ref = o.ref and e.to_status = 'rejected' order by e.id desc limit 1) end,
+        (select split_part(trim(c.display_name), ' ', 1) from users c where c.id = o.courier_id),
+        case when o.status = 'delivered' then (select e.created_at from order_events e where e.order_ref = o.ref and e.to_status = 'delivered'
+          and e.note is distinct from 'Placed before the order flow' order by e.id desc limit 1) end
+      from service_orders o where o.user_id = ?""";
+
   public List<Map<String, Object>> list(UUID user) {
-    return db.sql("select id, svc, title, total, refunded, status, pay, placed_at, ref from service_orders where user_id = ? order by placed_at desc limit 200")
-        .param(user).query((rs, i) -> Map.<String, Object>of("id", rs.getString(1), "svc", rs.getString(2), "title", rs.getString(3),
-            "total", rs.getBigDecimal(4), "refunded", rs.getBigDecimal(5), "status", rs.getString(6), "pay", rs.getString(7),
-            "placedAt", rs.getTimestamp(8).toInstant(), "ref", rs.getString(9))).list();
+    return db.sql(CUSTOMER_VIEW + " order by o.placed_at desc limit 200").param(user).query((rs, i) -> customerView(rs)).list();
+  }
+
+  public Map<String, Object> one(UUID user, String id) {
+    return db.sql(CUSTOMER_VIEW + " and o.id = ?").params(user, id).query((rs, i) -> customerView(rs)).optional()
+        .orElseThrow(() -> ApiException.notFound("Order " + id));
+  }
+
+  private static Map<String, Object> customerView(java.sql.ResultSet rs) throws java.sql.SQLException {
+    Map<String, Object> m = new java.util.LinkedHashMap<>();
+    m.put("id", rs.getString(1)); m.put("svc", rs.getString(2)); m.put("title", rs.getString(3)); m.put("total", rs.getBigDecimal(4));
+    m.put("refunded", rs.getBigDecimal(5)); m.put("status", rs.getString(6)); m.put("pay", rs.getString(7));
+    m.put("placedAt", rs.getTimestamp(8).toInstant()); m.put("ref", rs.getString(9)); m.put("reason", rs.getString(10));
+    m.put("courier", rs.getString(11));
+    Timestamp at = rs.getTimestamp(12);
+    m.put("deliveredAt", at == null ? null : at.toInstant());
+    return m;
   }
 
   private record Order(String svc, String title, String pay, String status, BigDecimal total, BigDecimal delivery,

@@ -152,6 +152,18 @@ test("SV11 flowers: recipient, phone and address are checked before paying (S14)
   expect(st.orders[0].extra.msg).toBe("Happy birthday!");
 });
 
+/** Delivers a food order: with the local seller and courier (DevPeople) on a server, by moving the timer on in the offline prototype. */
+async function deliverFood(page: Page, id: string) {
+  if (!URL.startsWith("http")) return page.evaluate((id) => { const s = JSON.parse(localStorage.getItem("swipe.svc")!); s.orders.find((o: any) => o.id === id).at -= 600_000; localStorage.setItem("swipe.svc", JSON.stringify(s)); }, id);
+  const api = new globalThis.URL(URL).origin + "/api/";
+  const token = async (email: string) => (await (await page.request.post(api + "auth/login", { data: { email, password: "swipe-local-dev" } })).json()).token as string;
+  const mine = await page.evaluate(() => localStorage.getItem("swipe.auth"));
+  const ref = (await (await page.request.get(api + "services/orders/" + id, { headers: { Authorization: "Bearer " + mine } })).json()).ref;
+  const seller = await token("seller@example.com"), courier = await token("courier1@example.com");
+  for (const [t, step] of [[seller, "seller/orders/" + ref + "/accept"], [seller, "seller/orders/" + ref + "/ready"], [courier, "courier/orders/" + ref + "/claim"], [courier, "courier/orders/" + ref + "/pick-up"], [courier, "courier/orders/" + ref + "/deliver"]])
+    expect((await page.request.post(api + step, { headers: { Authorization: "Bearer " + t } })).ok(), step).toBeTruthy();
+}
+
 test("SV12 help: a missing item is refunded to the balance at once", async ({ page }) => {
   await go(page, "store/b-doner");
   await page.locator('[data-step="f14"]').click();
@@ -159,6 +171,7 @@ test("SV12 help: a missing item is refunded to the balance at once", async ({ pa
   await page.locator("#place").click();
   await expect(page.locator("#h1")).toHaveText("Your order"); // the order is confirmed by the server first
   const id = (await state(page)).orders[0].id;
+  await deliverFood(page, id); // help is only there for food that has arrived
   await go(page, "help/" + id);
   await page.locator('[data-r="hk"][data-v="missing"]').click();
   await page.locator("[data-hi]").first().check();

@@ -310,9 +310,9 @@ final class SamplePerson {
         "Home, " + home.get("line") + ", " + home.get("area")));
     BigDecimal back = BigDecimal.ZERO;
     if (cancel) cancel(oid);
-    else if (refund) back = new BigDecimal(String.valueOf(s.orders.refund(id, oid, "missing", List.of("k0")).get("refunded")));
+    if (svc.equals("food")) history(at, oid, cancel); // before the refund: help is only there for delivered food
+    if (refund && !cancel) back = new BigDecimal(String.valueOf(s.orders.refund(id, oid, "missing", List.of("k0")).get("refunded")));
     s.db.sql("update service_orders set placed_at = ? where user_id = ? and id = ?").params(Timestamp.from(at), id, oid).update();
-    if (svc.equals("food")) history(at, oid, cancel);
     double total = ((Number) got.get("total")).doubleValue();
     if (!cancel) points += Math.floor(total * (plus ? 0.05 : 0.02));
     List<Map<String, Object>> shown = new ArrayList<>();
