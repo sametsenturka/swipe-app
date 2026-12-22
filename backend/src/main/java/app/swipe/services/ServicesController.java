@@ -45,6 +45,9 @@ public class ServicesController {
   @GetMapping("/api/services/orders")
   public Object list() { return orders.list(Me.id()); }
 
+  @GetMapping("/api/services/orders/{id}")
+  public Map<String, Object> detail(@PathVariable String id) { return orders.detail(Me.id(), id); }
+
   @PostMapping("/api/services/orders")
   public Map<String, Object> place(@RequestBody ServiceOrders.Place p) { return orders.place(Me.id(), p); }
 

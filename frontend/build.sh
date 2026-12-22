@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 OUT=../backend/src/main/resources/static
 ATTACH='API.attach(() => S, () => rerender());'
-mkdir -p $OUT/js $OUT/services $OUT/finance $OUT/invest $OUT/crypto $OUT/account
+mkdir -p $OUT/js $OUT/services $OUT/finance $OUT/invest $OUT/crypto $OUT/account $OUT/courier
 cp web/js/api.js $OUT/js/api.js
 mkdir -p $OUT/img && cp -r web/img/. $OUT/img/
 
@@ -37,7 +37,7 @@ page services-src/shell.html 'swipe services' svc /services/ services
 # finance: kit (helpers, UI, router from services core.js) + bank.js, as in finance-src/build.sh
 C=services-src/core.js
 { echo '{'; sed -n 1,39p $C; sed -n 1,35p finance-src/bank.js | sed 's/ const addrBtn = () => .*kit compatibility//'
-  sed -n 96,158p $C | sed "s/^const TABS = .*/const TABS = [['home', 'Home', I.home], ['payments', 'Payments', I.send], ['cards', 'Cards', I.card], ['insights', 'Spending', I.pie]];/"
+  sed -n 137,199p $C | sed "s/^const TABS = .*/const TABS = [['home', 'Home', I.home], ['payments', 'Payments', I.send], ['cards', 'Cards', I.card], ['insights', 'Spending', I.pie]];/"
   echo "const SHEETS = {}, RADIO = {}; on('sheet', k => SHEETS[k] && SHEETS[k]()); on('r', (g, t) => { if (!t.disabled && RADIO[g]) RADIO[g](t.dataset.v, t); });"
   sed -n '36,$p' finance-src/bank.js; echo "$ATTACH"; echo '}'; } > $OUT/finance/app.js
 page services-src/shell.html 'SwipeFinance' fin /finance/ finance
@@ -52,9 +52,13 @@ page invest-src/inv-shell.html 'SwipeCrypto' inv /crypto/ crypto invest
 ( echo '{'; cat account-src/account.js; echo '}' ) > $OUT/account/app.js
 page services-src/shell.html 'swipe account' account /account/
 
+# courier: delivery phase management panel (COURIER role only)
+( echo '{'; cat courier-src/courier.js; echo '}' ) > $OUT/courier/app.js
+page services-src/shell.html 'swipe courier' courier /courier/
+
 # super app home
 cp swipe-home.html $OUT/index.html
 
-for f in services finance invest account; do node --check $OUT/$f/app.js; done
+for f in services finance invest account courier; do node --check $OUT/$f/app.js; done
 node --check $OUT/js/api.js
 echo "built into $OUT"

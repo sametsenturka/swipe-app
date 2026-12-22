@@ -7,6 +7,7 @@ R.orders = () => { const L = S.orders.filter(o => ACTF === 'all' || o.svc === AC
   ${act.length ? `<div class="sh"><h2>In progress</h2></div><div class="list">${act.map(row).join('')}</div>` : ''}
   <div class="sh"><h2>Past</h2></div><div class="list">${past.map(row).join('') || '<p class="empty">Your orders and trips from every swipe service show up here.</p>'}</div></div>${note()}`; };
 on('actf', v => { ACTF = v; rerender(); });
+after.orders = () => { syncAllOrders().then(ch => { if (ch) rerender(); }); };
 
 /* one search across services (Uber "one search") */
 let QS = '';
@@ -27,7 +28,7 @@ on('rto2', v => { S.ride.to = v; save(); go('ride'); });
 /* account */
 const ME = () => { const u = API.me(); return u && !u.guest ? u : null; };
 R.account = () => top('Account') + `<div class="pad"><div class="card" style="margin-top:8px"><small>${ME() ? 'Signed in as ' + esc(ME().email) : 'Not signed in'}</small><b>${ME() ? esc(ME().name) : 'Guest'}</b><small class="d">${S.points.toLocaleString('en-US')} points · worth ${tl(S.points / 100)} on any order</small></div>
-  <div class="list" style="margin-top:12px"><a class="row" href="/account/?mode=signin&amp;next=%2Fservices%2F%23account"><span class="tk" aria-hidden="true">${ico(I.user)}</span><span class="main"><b>${ME() ? 'Sign-in details' : 'Sign in or create an account'}</b><small>${ME() ? 'See your email or sign out' : 'With an email and password'}</small></span></a></div>
+  <div class="list" style="margin-top:12px"><a class="row" href="/account/?mode=signin&amp;next=%2Fservices%2F%23account"><span class="tk" aria-hidden="true">${ico(I.user)}</span><span class="main"><b>${ME() ? 'Sign-in details' : 'Sign in or create an account'}</b><small>${ME() ? 'See your email or sign out' : 'With an email and password'}</small></span></a>${API.isCourier() ? `<a class="row" href="/courier/"><span class="tk" aria-hidden="true">${ico(I.express)}</span><span class="main"><b>Courier panel</b><small>Claim delivery orders and update order phases</small></span></a>` : ''}</div>
   <div class="sh"><h2>Membership and money</h2></div><div class="list">
   <button type="button" class="row" data-go="plus"><span class="tk" aria-hidden="true">${ico(I.star)}</span><span class="main"><b>swipe+</b><small>${S.plus ? 'Member · renews 18 January' : 'Free for 30 days, then ₺99 a month'}</small></span></button>
   <a class="row" href="/finance/"><span class="tk" aria-hidden="true">${ico(I.wallet)}</span><span class="main"><b>SwipeFinance balance</b><small>${tl(S.balance)} · add money, cards, transfers</small></span></a></div>

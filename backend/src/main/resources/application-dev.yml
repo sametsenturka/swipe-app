@@ -7,3 +7,7 @@ swipe:
     require-verified-identity: false
   limits:
     guests-per-hour: 100000
+  courier:
+    seed-email: ${COURIER_SEED_EMAIL:courier@swipe.app}
+    seed-password: ${COURIER_SEED_PASSWORD:courier1234}
+    seed-name: Emre Courier

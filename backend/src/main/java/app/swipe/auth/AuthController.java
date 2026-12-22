@@ -86,7 +86,8 @@ public class AuthController {
     } catch (DuplicateKeyException e) { // someone took the email between the check and the save
       throw taken();
     }
-    return Map.of("token", tokens.issue(id, false, version(id)), "user", me(id));
+    var meta = accountMeta(id);
+    return Map.of("token", tokens.issue(id, false, meta.tokenVersion(), meta.role()), "user", me(id));
   }
 
   @PostMapping("/login")
@@ -101,7 +102,8 @@ public class AuthController {
     }
     limits.clearLogin(email);
     UUID id = UUID.fromString(row.get()[0]);
-    return Map.of("token", tokens.issue(id, false, version(id)), "user", me(id));
+    var meta = accountMeta(id);
+    return Map.of("token", tokens.issue(id, false, meta.tokenVersion(), meta.role()), "user", me(id));
   }
 
   /** Signs out everywhere: every token issued so far for this account stops working. */
@@ -111,8 +113,11 @@ public class AuthController {
     return Map.of("ok", true);
   }
 
-  private int version(UUID id) {
-    return db.sql("select token_version from users where id = ?").param(id).query(Integer.class).single();
+  private record AccountMeta(int tokenVersion, String role) {}
+
+  private AccountMeta accountMeta(UUID id) {
+    return db.sql("select token_version, role from users where id = ?").param(id)
+        .query((rs, i) -> new AccountMeta(rs.getInt(1), rs.getString(2))).single();
   }
 
   @GetMapping("/me")
@@ -136,11 +141,11 @@ public class AuthController {
   }
 
   private Map<String, Object> me(UUID id) {
-    return db.sql("select id, email, display_name, guest, national_id_verified from users where id = ?").param(id)
+    return db.sql("select id, email, display_name, guest, national_id_verified, role from users where id = ?").param(id)
         .query((rs, i) -> {
           Map<String, Object> m = new LinkedHashMap<>();
           m.put("id", rs.getString(1)); m.put("email", rs.getString(2)); m.put("name", rs.getString(3));
-          m.put("guest", rs.getBoolean(4)); m.put("verified", rs.getBoolean(5));
+          m.put("guest", rs.getBoolean(4)); m.put("verified", rs.getBoolean(5)); m.put("role", rs.getString(6));
           return m;
         }).single();
   }

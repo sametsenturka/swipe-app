@@ -31,6 +31,10 @@ swipe:
     guests: ${GUESTS:false}
   dev:
     client-money-writes: ${DEV_MONEY_WRITES:false}
+  courier:
+    seed-email: ${COURIER_SEED_EMAIL:}
+    seed-password: ${COURIER_SEED_PASSWORD:}
+    seed-name: ${COURIER_SEED_NAME:Swipe Courier}
 
 springdoc:
   swagger-ui.path: /api/docs

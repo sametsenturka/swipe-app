@@ -31,7 +31,7 @@ public class SecurityConfig {
   }
 
   @Bean
-  SecurityFilterChain api(HttpSecurity http) throws Exception {
+  SecurityFilterChain api(HttpSecurity http, org.springframework.jdbc.core.simple.JdbcClient db) throws Exception {
     http.csrf(c -> c.disable())
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(a -> a
@@ -39,11 +39,28 @@ public class SecurityConfig {
             .requestMatchers("/api/docs", "/api/docs/**", "/api/swagger-ui/**", "/api/openapi.json", "/api/openapi.json/**").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/catalog/**", "/api/invest/instruments/**").permitAll()
             .requestMatchers("/api/auth/**").authenticated()
+            .requestMatchers("/api/courier/**").access((who, ctx) -> {
+              if (!(who.get() instanceof JwtAuthenticationToken t) || !t.isAuthenticated()) return new AuthorizationDecision(false);
+              if (Boolean.TRUE.equals(t.getToken().getClaim("guest"))) return new AuthorizationDecision(false);
+              java.util.UUID id;
+              try {
+                id = java.util.UUID.fromString(t.getToken().getSubject());
+              } catch (IllegalArgumentException e) {
+                return new AuthorizationDecision(false);
+              }
+              String role = db.sql("select role from users where id = ?").param(id).query(String.class).optional().orElse("USER");
+              return new AuthorizationDecision("COURIER".equals(role));
+            })
             // Without guest access a token from an earlier guest visit is only good for creating the account.
             .requestMatchers("/api/**").access((who, ctx) -> new AuthorizationDecision(who.get() instanceof JwtAuthenticationToken t
                 && t.isAuthenticated() && (guests || !Boolean.TRUE.equals(t.getToken().getClaim("guest")))))
             .anyRequest().permitAll())
-        .oauth2ResourceServer(o -> o.jwt(j -> {}));
+        .oauth2ResourceServer(o -> o.jwt(j -> {}))
+        .exceptionHandling(e -> e.accessDeniedHandler((req, res, ex) -> {
+          res.setStatus(403);
+          res.setContentType("application/problem+json");
+          res.getWriter().write("{\"title\":\"Forbidden\",\"status\":403,\"code\":\"courier_only\",\"detail\":\"Courier access only.\"}");
+        }));
     return http.build();
   }
 

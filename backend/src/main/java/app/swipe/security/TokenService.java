@@ -25,6 +25,10 @@ public class TokenService {
   }
 
   public String issue(UUID userId, boolean guest, int tokenVersion) {
+    return issue(userId, guest, tokenVersion, "USER");
+  }
+
+  public String issue(UUID userId, boolean guest, int tokenVersion, String role) {
     Instant now = Instant.now();
     JwtClaimsSet claims = JwtClaimsSet.builder()
         .issuer("swipe")
@@ -33,6 +37,7 @@ public class TokenService {
         .expiresAt(now.plus(ttl))
         .claim("guest", guest)
         .claim("tv", tokenVersion)
+        .claim("role", role == null ? "USER" : role)
         .build();
     return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
   }

@@ -3,7 +3,7 @@
 cd "$(dirname "$0")"
 C=../services-src/core.js
 { sed -n 1,39p $C; sed -n 1,35p bank.js | sed 's/ const addrBtn = () => .*kit compatibility//'
-  sed -n 96,158p $C | sed "s/^const TABS = .*/const TABS = [['home', 'Home', I.home], ['payments', 'Payments', I.send], ['cards', 'Cards', I.card], ['insights', 'Spending', I.pie]];/"
+  sed -n 137,199p $C | sed "s/^const TABS = .*/const TABS = [['home', 'Home', I.home], ['payments', 'Payments', I.send], ['cards', 'Cards', I.card], ['insights', 'Spending', I.pie]];/"
   echo "const SHEETS = {}, RADIO = {}; on('sheet', k => SHEETS[k] && SHEETS[k]()); on('r', (g, t) => { if (!t.disabled && RADIO[g]) RADIO[g](t.dataset.v, t); });"
   sed -n '36,$p' bank.js; } > /tmp/fin-all.js
 node --check /tmp/fin-all.js || exit 1

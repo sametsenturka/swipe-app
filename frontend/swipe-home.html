@@ -148,6 +148,11 @@ a{color:inherit}
 <div class="svc" id="svc"></div>
 </section>
 
+<section class="sec" aria-labelledby="courT" id="courierSec" hidden>
+<div class="sh"><h2 id="courT">Courier</h2></div>
+<a class="fin" href="/courier/"><span class="appicon" style="display:grid;place-items:center;background:var(--citron);color:var(--ink);border:0"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg></span><span><small>Courier panel</small><b>Manage deliveries</b><span class="d">Claim open orders, record delivery phases, and add courier notes.</span><span class="cta">Open panel</span></span></a>
+</section>
+
 <section class="sec" aria-labelledby="monT">
 <div class="sh"><h2 id="monT">Money</h2></div>
 <div class="money">
@@ -226,22 +231,32 @@ const auth=()=>{const t=lsGet('swipe.auth');return t&&/^http/.test(location.prot
 const saveSvc=change=>{const doc=svcDoc()||{},rev=Math.max(+lsGet('swipe.rev.svc')||0,cloud?+cloud.rev||0:0)+1;change(doc);
 try{localStorage.setItem('swipe.svc',JSON.stringify(doc));localStorage.setItem('swipe.rev.svc',String(rev))}catch(e){}
 const h=auth();if(h)fetch('/api/state/svc',{method:'PUT',keepalive:true,headers:{...h,'Content-Type':'application/json'},body:JSON.stringify({doc,rev})}).catch(()=>{})};
+const isRide=o=>o.svc==='ride';
+const isDone=(o,now)=>{if(o.status==='cancelled')return true;const n=STG[o.svc].length-1;if(isRide(o))return now-o.at>=n*(o.stageMs||18000);return !!o.deliveredAt||Number(o.stageIndex||0)>=n};
+let srvOrders=null;
+const orderView=o=>{const d=srvOrders&&srvOrders.find(x=>x.id===o.id);return d?{...o,status:d.status||o.status,stageIndex:typeof d.stageIndex==='number'?d.stageIndex:o.stageIndex,deliveredAt:d.deliveredAt||o.deliveredAt,courierName:d.courierName||o.courierName,courierNote:d.courierNote||o.courierNote}:o};
 const paintLive=()=>{const now=Date.now();
-const act=orders().filter(o=>STG[o.svc]&&o.status!=='cancelled'&&!o.sched).map(o=>{const n=STG[o.svc].length-1,ms=o.stageMs||18000;return{o,n,ms,past:now-o.at,end:n*ms}}).filter(x=>x.past<x.end+LATE);
-const run=act.filter(x=>x.past<x.end),x=(run.length?run:act).sort((a,b)=>b.o.at-a.o.at)[0];
+const act=orders().map(orderView).filter(o=>STG[o.svc]&&o.status!=='cancelled'&&!o.sched).map(o=>{const n=STG[o.svc].length-1,ms=o.stageMs||18000,past=now-o.at,end=n*ms;
+const st=isRide(o)?Math.min(n,Math.floor(past/ms)):Math.max(0,Math.min(n,Number(o.stageIndex||0)));
+const done=isRide(o)?past>=end:(!!o.deliveredAt||st>=n);
+const finMs=o.deliveredAt?Date.parse(o.deliveredAt):0;
+const recentDone=done&&(isRide(o)?past<end+LATE:finMs?now-finMs<LATE:false);
+return{o,n,ms,past,end,st,done,show:!done||recentDone}}).filter(x=>x.show);
+const run=act.filter(x=>!x.done),x=(run.length?run:act).sort((a,b)=>b.o.at-a.o.at)[0];
 $('band').toggleAttribute('data-live',!!x);if(!x)return;
-const {o,n,ms,past,end}=x,st=Math.min(n,Math.floor(past/ms)),done=st===n,names=STG[o.svc].map(t=>t.split('|'));
+const {o,n,past,end,st,done}=x,names=STG[o.svc].map(t=>t.split('|'));
 const set=(id,t)=>{if($(id).textContent!==t)$(id).textContent=t};
 set('lvT',(o.title||'Your order')+(run.length>1?' · '+(run.length-1)+' more on the way':''));
 set('lvS',st<0?'Finding your driver':names[st][0]);
-const eta=!done&&o.etaMin&&o.svc!=='market'&&o.svc!=='ride';$('lvE').hidden=!eta;if(eta)set('lvN',String(Math.max(1,Math.round(o.etaMin*(end-past)/end))));
-$('lvP').style.width=Math.max(4,Math.min(100,past/end*100))+'%';
+const eta=!done&&o.etaMin&&isRide(o);$('lvE').hidden=!eta;if(eta)set('lvN',String(Math.max(1,Math.round(o.etaMin*(end-past)/end))));
+const pct=isRide(o)?past/end*100:(n>0?(st/(n))*100:100);
+$('lvP').style.width=Math.max(6,Math.min(100,pct))+'%';
 const steps=names.map((t,i)=>'<span'+(i===st?' class="on"':'')+'>'+(t[1]||t[0])+'</span>').join('');if($('lvL').innerHTML!==steps)$('lvL').innerHTML=steps;
 TO['Opening order tracking']=SV+'track/'+encodeURIComponent(o.id)};
 /* order again: the last three finished orders, one per store or ride; opens the order, where it can be repeated */
 const day=t=>{const d=new Date();d.setHours(0,0,0,0);const n=Math.ceil((d-t)/864e5);return n<=0?'Today':n===1?'Yesterday':new Date(t).toLocaleDateString('en-GB',{day:'numeric',month:'short'})};
 const paintAgain=()=>{const now=Date.now(),seen=new Set();
-const L=orders().filter(o=>STG[o.svc]&&o.status!=='cancelled'&&!o.sched&&now-o.at>=(STG[o.svc].length-1)*(o.stageMs||18000)).sort((a,b)=>b.at-a.at).filter(o=>{const k=o.store||o.title;return !seen.has(k)&&seen.add(k)}).slice(0,3);
+const L=orders().map(orderView).filter(o=>STG[o.svc]&&o.status!=='cancelled'&&!o.sched&&isDone(o,now)).sort((a,b)=>b.at-a.at).filter(o=>{const k=o.store||o.title;return !seen.has(k)&&seen.add(k)}).slice(0,3);
 const key=L.map(o=>o.id+o.total).join();if($('recent').dataset.k===key)return;$('recent').dataset.k=key;$('againS').hidden=!L.length;
 $('recent').replaceChildren(...L.map(o=>{const a=document.createElement('a');a.className='li';a.href=SV+'track/'+encodeURIComponent(o.id);
 a.innerHTML='<span class="ico">'+I(P[o.svc])+API.pic(o.store)+'</span><span><b></b><small></small></span><span class="ar" aria-hidden="true">›</span>';
@@ -251,6 +266,7 @@ let fin=null;
 const money=n=>'₺'+Number(n).toLocaleString('en-US',{minimumFractionDigits:n%1?2:0,maximumFractionDigits:2});
 const paintMe=()=>{const h=new Date().getHours(),u=local('swipe.user'),name=u&&u.name&&!u.guest&&u.name!=='Guest'?', '+String(u.name).split(' ')[0]:'';
 $('greet').textContent=(h<5||h>=18?'Good evening':h<12?'Good morning':'Good afternoon')+name;
+$('courierSec').hidden=!(u&&!u.guest&&u.role==='COURIER');
 const d=svcDoc(),n=(d&&d.inbox||[]).filter(x=>!x.read&&x.id!=='n1'&&x.id!=='n2').length;
 $('bellN').hidden=!n;$('bell').setAttribute('aria-label','Notifications'+(n?', '+n+' new':''));
 if(!sheet.classList.contains('on'))paint();
@@ -274,7 +290,7 @@ const paintAll=()=>{paintLive();paintAgain();paintMe();paintCat()};
 const getJ=(u,headers)=>fetch(u,headers?{headers}:undefined).then(r=>r.ok?r.json():null).catch(()=>null);
 const pull=()=>{if(!/^http/.test(location.protocol))return;const h=auth();
 if(!cat)getJ('/api/catalog/services').then(j=>{if(j){cat=j;paintCat()}});
-if(h)Promise.all([getJ('/api/state/svc',h),getJ('/api/state/fin',h)]).then(([s,f])=>{if(s)cloud=s;if(f)fin=f;paintAll()})};
+if(h)Promise.all([getJ('/api/state/svc',h),getJ('/api/state/fin',h),getJ('/api/auth/me',h),getJ('/api/services/orders',h)]).then(([s,f,u,ol])=>{if(s)cloud=s;if(f)fin=f;if(u&&u.id){try{localStorage.setItem('swipe.user',JSON.stringify(u))}catch(e){}}if(Array.isArray(ol))srvOrders=ol;paintAll()})};
 const wake=()=>{if(!document.hidden){paintAll();pull()}};
 
 /* carousel */

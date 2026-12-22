@@ -78,6 +78,7 @@
   /** Ends the session on the server too (every token of this account stops working), then forgets it here. */
   API.signOut = async () => { if (API.token || ls.getItem(TOKEN)) { try { await req('POST', '/api/auth/logout', undefined, false); } catch (e) {} } API.token = null; [TOKEN, USER, ...Object.values(KEYS), ...Object.keys(KEYS).map(REV)].forEach(k => ls.removeItem(k)); };
   API.me = () => get(USER);
+  API.isCourier = () => { const u = API.me(); return !!(u && !u.guest && u.role === 'COURIER'); };
   function signedIn(j) {
     // A different account: drop the previous account's cached state so nothing leaks between accounts.
     const prev = get(USER); if (!prev || prev.id !== j.user.id) [...Object.values(KEYS), ...Object.keys(KEYS).map(REV)].forEach(k => ls.removeItem(k));
@@ -182,6 +183,9 @@
       await API.gated;
       if (API.cfg.guests === undefined) API.cfg = await req('GET', '/api/config');
       await session(); API.user = get(USER);
+      if (tok()) {
+        try { const u = await req('GET', '/api/auth/me', undefined, false); if (u && u.id) { put(USER, u); API.user = u; } } catch (e) {}
+      }
       if (!KEYS[app]) return;
       const s = await req('GET', '/api/state/' + app);
       API.overlay = {balances: s.balances, positions: s.positions, plus: s.plus};

@@ -13,9 +13,9 @@ const inside = () => GUESTS || API.signedIn();
 const bar = t => `<div class="bar">${inside() ? `<a class="ic" href="${esc(next())}" aria-label="Back">${back}</a>` : '<span style="width:8px"></span>'}<h1 id="h1" tabindex="-1">${t}</h1></div>`;
 
 const render = () => { const me = API.me();
-  if (API.signedIn()) { $('view').innerHTML = bar('Your account') + `<div class="pad"><h2 class="h">Signed in</h2><p class="body">${esc(me.name)} · ${esc(me.email)}</p>
+  if (API.signedIn()) { $('view').innerHTML = bar('Your account') + `<div class="pad"><h2 class="h">Signed in</h2><p class="body">${esc(me.name)} · ${esc(me.email)}${API.isCourier() ? ' · Courier' : ''}</p>
     <p class="body">Your orders, SwipeFinance balance and investments are saved to this account and follow you to any device.</p>
-    <div style="display:grid;gap:8px;margin-top:16px"><a class="btn primary" href="${esc(next())}">Continue</a><button type="button" class="btn secondary" id="out">Sign out</button></div></div>`;
+    <div style="display:grid;gap:8px;margin-top:16px">${API.isCourier() ? '<a class="btn primary" href="/courier/">Open courier panel</a>' : ''}<a class="btn ${API.isCourier() ? 'secondary' : 'primary'}" href="${esc(next())}">Continue</a><button type="button" class="btn secondary" id="out">Sign out</button></div></div>`;
     $('out').addEventListener('click', async () => { await API.signOut(); API.toast('Signed out'); MODE = 'signin'; render(); }); return; }
   const reg = MODE === 'register';
   $('view').innerHTML = bar(reg ? 'Create your account' : 'Sign in') + `<div class="pad">
@@ -37,9 +37,9 @@ const render = () => { const me = API.me();
   $('h1').focus(); };
 render();
 /* Asks the server once: are guests allowed, and is the saved session still good? Only redraws when the answer changes the page. */
-const was = API.signedIn();
+const was = API.signedIn(), wasCourier = API.isCourier();
 fetch('/api/config').then(r => r.json()).then(async c => { API.cfg = c; GUESTS = !!c.guests;
-  if (was) await fetch('/api/auth/me', {headers:{Authorization:'Bearer ' + API.token}}).then(r => { if (r.status === 401) { API.token = null; localStorage.removeItem('swipe.auth'); MODE = 'signin'; } });
-  if ((GUESTS || API.signedIn() !== was) && !($('email') && $('email').value)) render(); }).catch(() => {});
+  if (was) await fetch('/api/auth/me', {headers:{Authorization:'Bearer ' + API.token}}).then(async r => { if (r.status === 401) { API.token = null; localStorage.removeItem('swipe.auth'); MODE = 'signin'; } else if (r.ok) { const u = await r.json(); localStorage.setItem('swipe.user', JSON.stringify(u)); API.user = u; } });
+  if ((GUESTS || API.signedIn() !== was || API.isCourier() !== wasCourier) && !($('email') && $('email').value)) render(); }).catch(() => {});
 }
 }

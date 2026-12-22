@@ -78,12 +78,27 @@ public class ServiceOrders {
       db.sql("insert into service_order_lines (user_id, order_id, line_key, item_id, qty, opts, unit_price) values (?, ?, ?, ?, ?, ?::jsonb, ?)")
           .params(user, p.id(), key, l.item().id(), l.line().q(), json.writeValueAsString(l.line().opts() == null ? Map.of() : l.line().opts()), l.unit()).update();
     }
+    if (OrderStages.isCourierService(st.svc())) {
+      db.sql("insert into service_order_phases (user_id, order_id, stage_index, stage_label, note, courier_id) values (?, ?, 0, ?, ?, null)")
+          .params(user, p.id(), OrderStages.label(st.svc(), 0), "Order placed by customer").update();
+    }
     if ("balance".equals(pay)) {
       ledger.post(user, Posting.main("TRY"), q.total().negate(), category(st.svc()), "swipe " + cfg.name().toLowerCase() + " · " + st.name(),
           "service_order", p.id(), "pay", NO_BALANCE);
     }
-    return Map.of("id", p.id(), "total", q.total(), "sub", q.sub(), "delivery", q.delivery(), "fees", q.fees(), "promo", q.promo(),
-        "discount", q.discount(), "balances", ledger.balances(user));
+    Map<String, Object> res = new java.util.LinkedHashMap<>();
+    res.put("id", p.id());
+    res.put("total", q.total());
+    res.put("sub", q.sub());
+    res.put("delivery", q.delivery());
+    res.put("fees", q.fees());
+    res.put("promo", q.promo());
+    res.put("discount", q.discount());
+    res.put("stageIndex", 0);
+    res.put("stageLabel", OrderStages.label(st.svc(), 0));
+    res.put("stages", OrderStages.forService(st.svc()));
+    res.put("balances", ledger.balances(user));
+    return res;
   }
 
   @Transactional
@@ -134,8 +149,8 @@ public class ServiceOrders {
     BigDecimal fee = BigDecimal.ZERO;
     if ("ride".equals(o.svc)) {
       if (o.sched == null && age > RIDE_FREE_CANCEL_MS + 5000) fee = RIDE_CANCEL_FEE.min(o.total);
-    } else if (o.sched == null && Math.floorDiv(age, o.stageMs) > 0) {
-      throw ApiException.conflict("not_cancellable", "The store has started on your order, so it can not be cancelled now. Use help instead.");
+    } else if (o.courierId != null || o.stageIndex > 0) {
+      throw ApiException.conflict("not_cancellable", "A courier has already started handling your order, so it can not be cancelled now. Use help instead.");
     }
     db.sql("update service_orders set status = 'cancelled' where user_id = ? and id = ?").params(user, id).update();
     BigDecimal back = o.total.subtract(o.refunded).subtract(fee);
@@ -224,21 +239,101 @@ public class ServiceOrders {
   }
 
   public List<Map<String, Object>> list(UUID user) {
-    return db.sql("select id, svc, title, total, refunded, status, pay, placed_at from service_orders where user_id = ? order by placed_at desc limit 200")
-        .param(user).query((rs, i) -> Map.<String, Object>of("id", rs.getString(1), "svc", rs.getString(2), "title", rs.getString(3),
-            "total", rs.getBigDecimal(4), "refunded", rs.getBigDecimal(5), "status", rs.getString(6), "pay", rs.getString(7),
-            "placedAt", rs.getTimestamp(8).toInstant())).list();
+    return db.sql("""
+        select o.id, o.svc, o.title, o.total, o.refunded, o.status, o.pay, o.placed_at,
+               o.stage_index, u.display_name, o.claimed_at, o.delivered_at, o.courier_note
+        from service_orders o
+        left join users u on u.id = o.courier_id
+        where o.user_id = ?
+        order by o.placed_at desc limit 200""")
+        .param(user).query((rs, i) -> {
+          String svc = rs.getString(2);
+          int stageIndex = rs.getInt(9);
+          var m = new java.util.LinkedHashMap<String, Object>();
+          m.put("id", rs.getString(1));
+          m.put("svc", svc);
+          m.put("title", rs.getString(3));
+          m.put("total", rs.getBigDecimal(4));
+          m.put("refunded", rs.getBigDecimal(5));
+          m.put("status", rs.getString(6));
+          m.put("pay", rs.getString(7));
+          m.put("placedAt", rs.getTimestamp(8).toInstant());
+          m.put("stageIndex", stageIndex);
+          m.put("stageLabel", OrderStages.label(svc, stageIndex));
+          m.put("stages", OrderStages.forService(svc));
+          m.put("courierName", rs.getString(10));
+          m.put("claimedAt", rs.getTimestamp(11) == null ? null : rs.getTimestamp(11).toInstant());
+          m.put("deliveredAt", rs.getTimestamp(12) == null ? null : rs.getTimestamp(12).toInstant());
+          m.put("courierNote", rs.getString(13));
+          return (Map<String, Object>) m;
+        }).list();
+  }
+
+  public Map<String, Object> detail(UUID user, String id) {
+    var m = db.sql("""
+        select o.id, o.svc, o.title, o.total, o.refunded, o.status, o.pay, o.placed_at, o.scheduled,
+               o.stage_index, u.display_name, o.claimed_at, o.delivered_at, o.courier_note, o.mode
+        from service_orders o
+        left join users u on u.id = o.courier_id
+        where o.user_id = ? and o.id = ?""")
+        .params(user, id).query((rs, i) -> {
+          String svc = rs.getString(2);
+          int stageIndex = rs.getInt(10);
+          var out = new java.util.LinkedHashMap<String, Object>();
+          out.put("id", rs.getString(1));
+          out.put("svc", svc);
+          out.put("title", rs.getString(3));
+          out.put("total", rs.getBigDecimal(4));
+          out.put("refunded", rs.getBigDecimal(5));
+          out.put("status", rs.getString(6));
+          out.put("pay", rs.getString(7));
+          out.put("placedAt", rs.getTimestamp(8).toInstant());
+          out.put("scheduled", rs.getString(9));
+          out.put("stageIndex", stageIndex);
+          out.put("stageLabel", OrderStages.label(svc, stageIndex));
+          out.put("stages", OrderStages.forService(svc));
+          out.put("courierName", rs.getString(11));
+          out.put("claimedAt", rs.getTimestamp(12) == null ? null : rs.getTimestamp(12).toInstant());
+          out.put("deliveredAt", rs.getTimestamp(13) == null ? null : rs.getTimestamp(13).toInstant());
+          out.put("courierNote", rs.getString(14));
+          out.put("mode", rs.getString(15));
+          return out;
+        }).optional().orElseThrow(() -> ApiException.notFound("Order " + id));
+    m.put("phases", phases(user, id));
+    return m;
+  }
+
+  public List<Map<String, Object>> phases(UUID user, String id) {
+    return db.sql("""
+        select p.stage_index, p.stage_label, p.note, u.display_name, p.created_at
+        from service_order_phases p
+        left join users u on u.id = p.courier_id
+        where p.user_id = ? and p.order_id = ?
+        order by p.id asc""")
+        .params(user, id).query((rs, i) -> {
+          var out = new java.util.LinkedHashMap<String, Object>();
+          out.put("stageIndex", rs.getInt(1));
+          out.put("stageLabel", rs.getString(2));
+          out.put("note", rs.getString(3));
+          out.put("courierName", rs.getString(4));
+          out.put("createdAt", rs.getTimestamp(5).toInstant());
+          return (Map<String, Object>) out;
+        }).list();
   }
 
   private record Order(String svc, String title, String pay, String status, BigDecimal total, BigDecimal delivery,
                        BigDecimal tip, BigDecimal refunded, String sched, long stageMs, Instant placedAt,
-                       BigDecimal sub, BigDecimal discount) {}
+                       BigDecimal sub, BigDecimal discount, int stageIndex, UUID courierId) {}
 
   private Order order(UUID user, String id) {
-    return db.sql("select svc, title, pay, status, total, delivery, tip, refunded, scheduled, stage_ms, placed_at, subtotal, discount from service_orders where user_id = ? and id = ? for update")
+    return db.sql("""
+        select svc, title, pay, status, total, delivery, tip, refunded, scheduled, stage_ms, placed_at,
+               subtotal, discount, stage_index, courier_id
+        from service_orders where user_id = ? and id = ? for update""")
         .params(user, id).query((rs, i) -> new Order(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
             rs.getBigDecimal(5), rs.getBigDecimal(6), rs.getBigDecimal(7), rs.getBigDecimal(8), rs.getString(9), rs.getLong(10),
-            rs.getTimestamp(11).toInstant(), rs.getBigDecimal(12), rs.getBigDecimal(13))).optional().orElseThrow(() -> ApiException.notFound("Order " + id));
+            rs.getTimestamp(11).toInstant(), rs.getBigDecimal(12), rs.getBigDecimal(13), rs.getInt(14),
+            (UUID) rs.getObject(15))).optional().orElseThrow(() -> ApiException.notFound("Order " + id));
   }
 
   private void checkId(UUID user, String id, String prefix) {

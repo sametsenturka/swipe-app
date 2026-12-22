@@ -86,11 +86,52 @@ const fees = st => { const cfg = SVC[st.svc]; const sub = cartSub(st.id); const 
   if (cfg.perSeller && !plusFree) { const by = {}; (S.carts[st.id] || []).forEach(l => { const k = ITEMS[l.item].seller; by[k] = (by[k] || 0) + unitPrice(l) * l.q; }); del = Object.values(by).filter(v => v < cfg.perSeller[0]).length * cfg.perSeller[1]; } const small = st.min && sub < st.min && cfg.smallOrder ? Math.max(0, cfg.smallOrder) : 0;
   const service = cfg.serviceFee ? Math.round(sub * cfg.serviceFee * 100) / 100 : 0; const bag = cfg.bag && sub ? cfg.bag : 0; const D = st.deal, off = D && sub >= D.min ? Math.round(sub * D.pct) / 100 : 0; return {sub, del, small, service, bag, plusFree, off, offGap:D && sub > 0 && sub < D.min ? Math.round((D.min - sub) * 100) / 100 : 0}; }; const offRow = (n, v) => v ? [esc(n) + ' offer', '−' + tl(v)] : null; /* the bigger of the store offer and the promo code counts, never both */ const oneOff = f => { const p = CO.promoOk ? Math.min(CO.promoOk.v, f.sub * 0.5) : 0; return f.off >= p ? [0, f.off] : [p, 0]; };
 
-/* ───────── orders: stages advance with time so tracking is live without a server ───────── */
+/* ───────── orders: rides advance with time; delivery services use server-backed courier phases ───────── */
 const STAGE_MS = 18000;
-const orderStage = o => o.status === 'cancelled' ? -1 : Math.min(SVC[o.svc].stages.length - 1, Math.floor((NOW() - o.at) / (o.stageMs || STAGE_MS)));
-const orderDone = o => o.status === 'cancelled' || orderStage(o) >= SVC[o.svc].stages.length - 1;
+const isCourierSvc = svc => ['food', 'express', 'market', 'water', 'flowers'].includes(svc);
+const orderStage = o => {
+  if (o.status === 'cancelled') return -1;
+  const max = SVC[o.svc].stages.length - 1;
+  if (o.svc === 'ride') return Math.min(max, Math.floor((NOW() - o.at) / (o.stageMs || STAGE_MS)));
+  return Math.max(0, Math.min(max, Number(o.stageIndex || 0)));
+};
+const orderDone = o => o.status === 'cancelled' || (isCourierSvc(o.svc) && !!o.deliveredAt) || orderStage(o) >= SVC[o.svc].stages.length - 1;
 const activeOrders = () => S.orders.filter(o => !orderDone(o) && !o.sched);
+const fmtTime = ts => { try { return new Date(ts).toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'}); } catch (e) { return ''; } };
+const mergeSrvOrder = (o, d) => {
+  if (!o || !d) return false;
+  const before = JSON.stringify([o.status, o.stageIndex, o.courierName, o.courierNote, o.claimedAt, o.deliveredAt, o.phases]);
+  if (d.status) o.status = d.status;
+  if (typeof d.stageIndex === 'number') o.stageIndex = d.stageIndex;
+  o.courierName = d.courierName || null;
+  o.courierNote = d.courierNote || null;
+  o.claimedAt = d.claimedAt || null;
+  o.deliveredAt = d.deliveredAt || null;
+  if (Array.isArray(d.phases)) o.phases = d.phases;
+  return JSON.stringify([o.status, o.stageIndex, o.courierName, o.courierNote, o.claimedAt, o.deliveredAt, o.phases]) !== before;
+};
+const syncOrder = async o => {
+  if (!o || !API.online || !isCourierSvc(o.svc)) return false;
+  try {
+    const d = await API.req('GET', '/api/services/orders/' + encodeURIComponent(o.id));
+    if (mergeSrvOrder(o, d)) { save(); return true; }
+  } catch (e) {}
+  return false;
+};
+const syncAllOrders = async () => {
+  if (!API.online) return false;
+  try {
+    const list = await API.req('GET', '/api/services/orders');
+    if (!Array.isArray(list)) return false;
+    let changed = false;
+    for (const d of list) {
+      const o = S.orders.find(x => x.id === d.id);
+      if (o && isCourierSvc(o.svc) && mergeSrvOrder(o, d)) changed = true;
+    }
+    if (changed) save();
+    return changed;
+  } catch (e) { return false; }
+};
 const etaMin = o => { const st = SVC[o.svc].stages.length - 1, left = Math.max(0, st * (o.stageMs || STAGE_MS) - (NOW() - o.at)); return Math.max(1, Math.round(o.etaMin * left / (st * (o.stageMs || STAGE_MS)))); }; const tagOf = k => API.tag(k, {stores:Object.values(STORES), items:Object.values(ITEMS)});
 
 /* ───────── UI building blocks ───────── */
@@ -173,7 +214,7 @@ R.home = () => { const act = activeOrders(); const lo = act[0];
   <a class="row" href="/invest/"><img class="appicon" src="/img/apps/invest.svg" alt="" width="40" height="40"><span class="main"><b>SwipeInvest</b><small>Shares, funds and options</small></span></a><a class="row" href="/crypto/"><img class="appicon" src="/img/apps/crypto.svg" alt="" width="40" height="40"><span class="main"><b>SwipeCrypto</b><small>Coins, staking and transfers</small></span></a></div>
   ${riskLine('Crypto prices move fast and are not protected by deposit insurance; you can lose all the money you put in.')}</div>${note()}`; };
 const liveCard = o => { const c = SVC[o.svc], st = orderStage(o), n = c.stages.length;
-  return `<button type="button" class="live" data-go="track/${o.id}"><small>${c.name} · ${esc(o.title)}</small><b>${c.stages[st][0]}${o.svc === 'market' ? '' : ' · ' + etaMin(o) + ' min'}</b><span class="pg" aria-hidden="true">${c.stages.map((_, i) => `<i class="${i <= st ? 'on' : ''}"></i>`).join('')}</span><span class="vh">Step ${st + 1} of ${n}</span></button>`; };
+  return `<button type="button" class="live" data-go="track/${o.id}"><small>${c.name} · ${esc(o.title)}</small><b>${c.stages[st][0]}${o.svc === 'ride' ? ' · ' + etaMin(o) + ' min' : (o.courierName ? ' · ' + esc(o.courierName) : '')}</b><span class="pg" aria-hidden="true">${c.stages.map((_, i) => `<i class="${i <= st ? 'on' : ''}"></i>`).join('')}</span><span class="vh">Step ${st + 1} of ${n}</span></button>`; };
 const reorderRows = () => { const done = S.orders.filter(o => orderDone(o) && o.status !== 'cancelled' && o.lines).slice(0, 3);
   /* finished orders only; the section is hidden when there are none */
   const rows = done.map(o => [o.svc, o.store, STORES[o.store].n, o.lines.map(l => ITEMS[l.item].n).slice(0, 2).join(', ') + ' · ' + tl0(o.total)]);
@@ -289,32 +330,47 @@ after.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc];
     if (S.pay === 'balance' && tot > S.balance) return showErr('pay', 'Not enough balance. Choose the card or add money in SwipeFinance.');
     if (S.sim.noCouriers && CO.mode !== 'pickup' && CO.when === 'now') { openSheet(`<h2 id="sheetT">No couriers nearby right now</h2><p class="body">Demand is high in ${esc(ADDR().area)}. Nothing was charged. You can schedule for later or pick it up yourself.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" data-close>Choose a time</button></div>`); return; }
     const oid = rid(cfg.prefix || 'S'), pb = $('place'); pb.disabled = true;
+    const addrText = ADDR().label + ', ' + (ADDR().line ? ADDR().line + ', ' : '') + ADDR().area;
+    const extraPayload = {...CO.extra, addr: addrText};
     const srv = await API.cmd('/api/services/orders', {id:oid, store:id, lines:S.carts[id].map(l => ({k:l.k, item:l.item, q:l.q, opts:l.opts || {}, note:l.note || ''})), mode:CO.mode, tip:CO.tip || 0,
-      promoCode:CO.promoOk ? CO.promo.trim() : null, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, plus:!!S.plus, total:Math.round(tot * 100) / 100, extra:CO.extra}, showErr);
+      promoCode:CO.promoOk ? CO.promo.trim() : null, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, plus:!!S.plus, total:Math.round(tot * 100) / 100, extra:extraPayload}, showErr);
     pb.disabled = false; if (!srv) return;
     if (S.pay === 'balance') S.balance -= tot;
     const o = {id:oid, svc:st.svc, store:id, title:st.n, lines:structuredClone(S.carts[id]), sub:f.sub, del, fees:f.small + f.service + f.bag, tip:CO.tip || 0, promo, off, total:tot,
-      at:NOW(), etaMin:st.eta[1], mode:CO.mode, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, addr:ADDR().label + ', ' + ADDR().area, status:'placed', extra:structuredClone(CO.extra), stageMs:cfg.stageMs};
+      at:NOW(), etaMin:st.eta[1], mode:CO.mode, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, addr:ADDR().label + ', ' + ADDR().area, status:'placed', extra:structuredClone(extraPayload), stageMs:cfg.stageMs, stageIndex:0};
     S.points += Math.floor(tot * (S.plus ? 0.05 : 0.02)); S.orders.unshift(o); delete S.carts[id];
     S.inbox.unshift({id:'n' + NOW(), t:`${cfg.name}: order placed`, d:`${st.n} · ${tl(tot)}`, go:'track/' + o.id, read:false}); save(); CO = {}; location.hash = 'track/' + o.id; }); };
 
 /* tracking */
+const courierUpdateCard = o => {
+  if (!isCourierSvc(o.svc) || (!o.courierName && !o.courierNote && !(o.phases && o.phases.length))) return '';
+  const items = (o.phases || []).map(p => `<li><b>${esc(p.stageLabel)}</b><small>${esc([fmtTime(p.createdAt), p.courierName].filter(Boolean).join(' · '))}${p.note ? ' — ' + esc(p.note) : ''}</small></li>`).join('');
+  return `<div class="card" style="margin-bottom:12px"><small>Courier status</small><b>${o.courierName ? esc(o.courierName) : 'Waiting for courier'}</b>${o.courierNote ? `<small class="d" style="margin-top:4px;color:var(--ink)">${esc(o.courierNote)}</small>` : ''}${items ? `<ul style="list-style:none;padding:8px 0 0;margin:8px 0 0;border-top:1px solid var(--line);display:grid;gap:6px;font-size:13px">${items}</ul>` : ''}</div>`;
+};
 R.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return bar('Order') + '<p class="empty">This order is no longer available.</p>';
   const cfg = SVC[o.svc]; if (cfg.trackView) return cfg.trackView(o); const st = orderStage(o); const done = orderDone(o);
-  const head = o.status === 'cancelled' ? 'Cancelled' : o.sched ? 'Scheduled' : cfg.stages[st][0];
-  const sub = o.status === 'cancelled' ? 'Your money is back in your SwipeFinance balance.' : o.sched ? `For ${slotText(o.sched)}. We remind you an hour before.` : done ? cfg.doneText(o) : cfg.stages[st][1] + (o.svc === 'market' ? '' : ` · about ${etaMin(o)} min`);
+  const canCancel = !done && o.status !== 'cancelled' && (isCourierSvc(o.svc) ? (!o.courierName && !o.claimedAt && st === 0) : (st === 0 || o.sched));
+  const head = o.status === 'cancelled' ? 'Cancelled' : o.sched && st === 0 && !o.courierName ? 'Scheduled' : cfg.stages[st][0];
+  const sub = o.status === 'cancelled' ? 'Your money is back in your SwipeFinance balance.' : o.sched && st === 0 && !o.courierName ? `For ${slotText(o.sched)}. We remind you an hour before.` : done ? cfg.doneText(o) : (o.courierNote ? o.courierNote : cfg.stages[st][1]);
   return bar(o.svc === 'market' ? 'Order details' : 'Your order', `<button class="ic" type="button" data-go="help/${o.id}" aria-label="Help with this order">${ico(I.help)}</button>`) +
-  `<div class="pad"><h2 class="h" aria-live="polite" id="tHead">${head}</h2><p class="body" id="tSub">${sub}</p>
-  ${!done && !o.sched && o.status !== 'cancelled' ? `<ol class="tl">${cfg.stages.map((s, i) => `<li class="${i <= st ? 'done' : ''}"><b>${s[0]}</b><small>${i < st ? 'Done' : i === st ? 'Now' : 'Next'}</small></li>`).join('')}</ol>` : ''}
+  `<div class="pad"><h2 class="h" aria-live="polite" id="tHead">${head}</h2><p class="body" id="tSub">${esc(sub)}</p>
+  ${!done && o.status !== 'cancelled' ? `<ol class="tl">${cfg.stages.map((s, i) => `<li class="${i <= st ? 'done' : ''}"><b>${s[0]}</b><small>${i < st ? 'Done' : i === st ? 'Now' : 'Next'}</small></li>`).join('')}</ol>` : ''}
+  ${courierUpdateCard(o)}
   ${cfg.trackExtras ? cfg.trackExtras(o, st) : ''}
   <div class="sh"><h2>${esc(o.title)}</h2></div>${kvl([['Order number', o.id], ...(o.lines || []).map(l => [esc(l.q + ' × ' + ITEMS[l.item].n), tl(unitPrice(l) * l.q)]), o.del ? ['Delivery', tl(o.del)] : null, o.fees ? ['Fees', tl(o.fees)] : null, o.tip ? ['Tip', tl(o.tip)] : null, o.promo ? ['Promo', '−' + tl(o.promo)] : null, offRow(o.title, o.off), ['Paid with', PAYS().find(p => p[0] === o.pay)[1]], ['Total', tl(o.total), 1]])}
   ${done && o.status !== 'cancelled' ? `<div class="dock2"><button type="button" class="btn secondary" data-go="help/${o.id}">Report a problem</button>${o.rated ? '' : `<button type="button" class="btn primary" data-go="rate/${o.id}">Rate order</button>`}</div>` : ''}
-  ${!done && o.status !== 'cancelled' && (st === 0 || o.sched) ? `<button type="button" class="btn secondary full" id="cancelBtn" aria-haspopup="dialog" style="margin-top:16px">Cancel order</button>` : ''}
+  ${canCancel ? `<button type="button" class="btn secondary full" id="cancelBtn" aria-haspopup="dialog" style="margin-top:16px">Cancel order</button>` : ''}
   ${done && o.lines ? `<button type="button" class="btn quiet full" data-reorder="${o.id}" style="margin-top:8px">Order again</button>` : ''}</div>${note()}`; };
 const slotText = v => { const [d, h] = String(v).split('-'); return isNaN(+h) ? v : `${d === '0' ? 'today' : 'tomorrow'} ${h}:00–${+h + 1}:00`; };
-after.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return; if (SVC[o.svc].trackView) return SVC[o.svc].afterTrack(o); let last = orderStage(o);
-  TICK = setInterval(() => { const s = orderStage(o); if (s !== last) { last = s; rerender(); } else { const e = $('tSub'); if (e && !orderDone(o) && !o.sched && o.svc !== 'market') e.textContent = SVC[o.svc].stages[s][1] + ` · about ${etaMin(o)} min`; } }, 3000);
-  $('cancelBtn')?.addEventListener('click', () => { openSheet(`<h2 id="sheetT">Cancel this order?</h2><p class="body">${esc(o.title)} · ${tl(o.total)}. ${o.sched ? 'Nothing has been prepared yet.' : 'The store has not started on it yet, so you get all of it back.'} The money goes back to where you paid from.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" id="cYes">Cancel order</button><button type="button" class="btn secondary" data-close>Keep order</button></div>`);
+after.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return; if (SVC[o.svc].trackView) return SVC[o.svc].afterTrack(o);
+  if (isCourierSvc(o.svc)) {
+    syncOrder(o).then(ch => { if (ch) rerender(); });
+    TICK = setInterval(async () => { if (!document.hidden && await syncOrder(o)) rerender(); }, 4000);
+  } else {
+    let last = orderStage(o);
+    TICK = setInterval(() => { const s = orderStage(o); if (s !== last) { last = s; rerender(); } else { const e = $('tSub'); if (e && !orderDone(o) && !o.sched && o.svc !== 'market') e.textContent = SVC[o.svc].stages[s][1] + ` · about ${etaMin(o)} min`; } }, 3000);
+  }
+  $('cancelBtn')?.addEventListener('click', () => { openSheet(`<h2 id="sheetT">Cancel this order?</h2><p class="body">${esc(o.title)} · ${tl(o.total)}. ${o.sched ? 'Nothing has been prepared yet.' : 'No courier has started on it yet, so you get all of it back.'} The money goes back to where you paid from.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" id="cYes">Cancel order</button><button type="button" class="btn secondary" data-close>Keep order</button></div>`);
     $('cYes').addEventListener('click', async () => { if (!(await API.cmd('/api/services/orders/' + o.id + '/cancel', {}, showErr, {softMissing:true}))) return; o.status = 'cancelled'; if (o.pay === 'balance') S.balance += o.total; save(); closeSheet(); say('Order cancelled. ' + tl(o.total) + ' refunded'); rerender(); }); });
   SVC[o.svc].afterTrack && SVC[o.svc].afterTrack(o); };
 on('reorder', id => { const o = S.orders.find(x => x.id === id); o.lines.forEach(l => addLine(l.item, l.q, l.opts, l.note)); say('Added to your basket'); go('cart/' + o.store); });
