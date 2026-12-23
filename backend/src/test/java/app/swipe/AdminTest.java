@@ -48,7 +48,7 @@ class AdminTest extends OrderFlowBase {
     return new Named(u, email);
   }
 
-  void setRole(User u, String role) { db.sql("update users set role = ? where id = ?").params(role, u.id()).update(); }
+  void setRole(User u, String role) { db.sql("update users set role = ?, courier_online = ? where id = ?").params(role, "courier".equals(role), u.id()).update(); } // [K1] couriers start on shift
 
   String role(User u) { return db.sql("select role from users where id = ?").param(u.id()).query(String.class).single(); }
 
