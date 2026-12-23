@@ -6,6 +6,8 @@ spring:
   flyway:
     clean-disabled: false
 swipe:
+  orders:
+    deadlines: false
   auth:
     guests: true
   dev:

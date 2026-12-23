@@ -170,7 +170,7 @@ public class Admin {
       select u.id as ref, u.display_name as name, u.email, u.role,
         (select string_agg(x.name, ', ' order by x.name) from (select name from stores where owner_id = u.id and svc in ('food', 'express', 'water', 'flowers')
           union all select name from market_sellers where owner_id = u.id) x) as stores,
-        (select count(*) from service_orders o where o.courier_id = u.id and o.status in ('ready', 'picked_up')) as packages
+        (select count(*) from service_orders o where o.courier_id = u.id and o.status in ('accepted', 'ready', 'picked_up')) as packages
       from users u where not u.guest""";
 
   /** Everyone with a role. Customers are not listed. */
@@ -190,7 +190,7 @@ public class Admin {
     String detail = p.role;
     switch (p.role) {
       case Roles.COURIER -> { // the lock above holds back a claim of this courier, see Roles.hold
-        long n = db.sql("select count(*) from service_orders where courier_id = ? and status in ('ready', 'picked_up')").param(ref).query(Long.class).single();
+        long n = db.sql("select count(*) from service_orders where courier_id = ? and status in ('accepted', 'ready', 'picked_up')").param(ref).query(Long.class).single();
         if (n > 0) throw ApiException.conflict("open_packages", "This courier still has " + (n == 1 ? "1 package" : n + " packages") + ". They have to deliver them or give them back first.");
       }
       case Roles.SELLER -> {

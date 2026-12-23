@@ -26,11 +26,29 @@ public class StoreOrdersController {
 
   public record Item(String line) {}
 
+  public record Accept(Integer prepMinutes) {}
+
+  public record Delivered(String code, Boolean idChecked) {}
+
+  public record Shift(boolean on) {}
+
   @GetMapping("/api/seller/orders")
-  public List<Map<String, Object>> sellerOrders(@RequestParam(required = false) String status) { return orders.forSeller(seller(), status); }
+  public List<Map<String, Object>> sellerOrders(@RequestParam(required = false) String status, @RequestParam(required = false) String open,
+                                                @RequestParam(required = false) java.time.Instant before, @RequestParam(required = false) Integer limit) {
+    return orders.forSeller(seller(), status, "1".equals(open) || "true".equals(open), before, limit);
+  }
 
   @PostMapping("/api/seller/orders/{ref}/accept")
-  public Map<String, Object> accept(@PathVariable UUID ref) { return orders.accept(seller(), ref); }
+  public Map<String, Object> accept(@PathVariable UUID ref, @RequestBody(required = false) Accept a) { return orders.accept(seller(), ref, a == null ? null : a.prepMinutes()); }
+
+  @GetMapping("/api/seller/stores")
+  public List<Map<String, Object>> stores() { return orders.stores(seller()); }
+
+  @PostMapping("/api/seller/stores/{id}/pause")
+  public List<Map<String, Object>> pause(@PathVariable String id) { return orders.pause(seller(), id, true); }
+
+  @PostMapping("/api/seller/stores/{id}/resume")
+  public List<Map<String, Object>> resume(@PathVariable String id) { return orders.pause(seller(), id, false); }
 
   @PostMapping("/api/seller/orders/{ref}/reject")
   public Map<String, Object> reject(@PathVariable UUID ref, @RequestBody Reason r) { return orders.reject(seller(), ref, r.reason()); }
@@ -45,13 +63,19 @@ public class StoreOrdersController {
   public Map<String, Object> outOfStock(@PathVariable UUID ref, @RequestBody Item i) { return orders.outOfStock(seller(), ref, i.line()); }
 
   @GetMapping("/api/courier/orders/available")
-  public List<Map<String, Object>> available() {
-    courier();
-    return orders.available();
-  }
+  public List<Map<String, Object>> available() { return orders.available(courier()); }
 
   @GetMapping("/api/courier/orders")
-  public List<Map<String, Object>> courierOrders() { return orders.forCourier(courier()); }
+  public List<Map<String, Object>> courierOrders(@RequestParam(required = false) String open, @RequestParam(required = false) java.time.Instant before,
+                                                 @RequestParam(required = false) Integer limit) {
+    return orders.forCourier(courier(), "1".equals(open) || "true".equals(open), before, limit);
+  }
+
+  @GetMapping("/api/courier/shift")
+  public Map<String, Object> shift() { return orders.shiftView(courier()); }
+
+  @PostMapping("/api/courier/shift")
+  public Map<String, Object> shift(@RequestBody Shift s) { return orders.shift(courier(), s.on()); }
 
   @PostMapping("/api/courier/orders/{ref}/claim")
   public Map<String, Object> claim(@PathVariable UUID ref) { return orders.claim(courier(), ref); }
@@ -63,7 +87,9 @@ public class StoreOrdersController {
   public Map<String, Object> pickUp(@PathVariable UUID ref) { return orders.pickUp(courier(), ref); }
 
   @PostMapping("/api/courier/orders/{ref}/deliver")
-  public Map<String, Object> deliver(@PathVariable UUID ref) { return orders.deliver(courier(), ref); }
+  public Map<String, Object> deliver(@PathVariable UUID ref, @RequestBody(required = false) Delivered d) {
+    return orders.deliver(courier(), ref, d == null ? null : d.code(), d == null ? null : d.idChecked());
+  }
 
   @PostMapping("/api/courier/orders/{ref}/undelivered")
   public Map<String, Object> undelivered(@PathVariable UUID ref, @RequestBody Reason r) { return orders.undelivered(courier(), ref, r.reason()); }

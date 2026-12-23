@@ -17,10 +17,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminController {
   private final Admin admin;
   private final Roles roles;
+  private final app.swipe.services.StoreOrders orders;
 
-  public AdminController(Admin admin, Roles roles) {
+  public AdminController(Admin admin, Roles roles, app.swipe.services.StoreOrders orders) {
     this.admin = admin;
     this.roles = roles;
+    this.orders = orders;
   }
 
   public record Approve(String place) {}
@@ -75,6 +77,13 @@ public class AdminController {
 
   @PostMapping("/people/{ref}/revoke")
   public Map<String, Object> revoke(@PathVariable UUID ref, @RequestBody Revoke r) { return admin.revoke(me(), ref, sure(r.confirm())); }
+
+  /** [T4] Orders that wait longer than they should. */
+  @GetMapping("/stuck")
+  public List<Map<String, Object>> stuck() {
+    me();
+    return orders.stuck();
+  }
 
   @GetMapping("/log")
   public List<Map<String, Object>> log() {

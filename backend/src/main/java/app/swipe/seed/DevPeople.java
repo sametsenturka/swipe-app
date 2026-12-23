@@ -68,7 +68,7 @@ public class DevPeople implements ApplicationRunner {
       }
       db.sql("""
           update stores set owner_id = (select id from users where email = ? and role = 'seller')
-          where owner_id is null and (id in ('b-burger', 'b-doner', 'x-swipe', 'c-flora') or id like 'w-%')""").param(PEOPLE[0][0]).update();
+          where owner_id is null and svc <> 'market'""").param(PEOPLE[0][0]).update();
       for (int i = 0; i < 2; i++) {
         db.sql("update market_sellers set owner_id = (select id from users where email = ? and role = 'seller') where owner_id is null and (id in ('nw', 'ka')) = ?")
             .params(PEOPLE[i][0], i == 0).update();

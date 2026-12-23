@@ -23,6 +23,9 @@ server:
   error.include-message: always
 
 swipe:
+  orders:
+    # [T1] an order for now that no store accepted by then is cancelled and paid back
+    answer-within: ${ORDER_ANSWER_WITHIN:PT8M}
   jwt:
     secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}
     ttl: P30D

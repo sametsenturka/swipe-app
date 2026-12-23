@@ -58,7 +58,7 @@ abstract class OrderFlowBase {
   User user(String role) throws Exception {
     JsonNode b = call(null, "POST", "/api/auth/guest", null).body();
     User u = new User(UUID.fromString(b.path("user").path("id").asString()), b.path("token").asString());
-    db.sql("update users set role = ? where id = ?").params(role, u.id()).update();
+    db.sql("update users set role = ?, courier_online = ? where id = ?").params(role, "courier".equals(role), u.id()).update(); // [K1] couriers start on shift
     return u;
   }
 
@@ -84,10 +84,18 @@ abstract class OrderFlowBase {
   }
 
   Res sell(User u, String ref, String action) throws Exception {
-    return call(u, "POST", "/api/seller/orders/" + ref + "/" + action, "reject".equals(action) ? Map.of("reason", "Out of buns") : null);
+    return call(u, "POST", "/api/seller/orders/" + ref + "/" + action,
+        "reject".equals(action) ? Map.of("reason", "Out of buns") : "accept".equals(action) ? Map.of("prepMinutes", 15) : null);
   }
 
-  Res carry(User u, String ref, String action) throws Exception { return call(u, "POST", "/api/courier/orders/" + ref + "/" + action, null); }
+  /** "deliver" gives the code the customer would say, and a seen ID. */
+  Res carry(User u, String ref, String action) throws Exception {
+    return call(u, "POST", "/api/courier/orders/" + ref + "/" + action, "deliver".equals(action) ? Map.of("code", code(ref), "idChecked", true) : null);
+  }
+
+  String code(String ref) {
+    return db.sql("select coalesce(delivery_code, '') from service_orders where ref = ?::uuid").param(ref).query(String.class).optional().orElse("");
+  }
 
   String readyPackage() throws Exception {
     String ref = place(burger("delivery", "balance"));

@@ -39,6 +39,8 @@ class ApiFlowTest {
   @BeforeEach
   void guest() throws Exception {
     token = call("POST", "/api/auth/guest", null).body().path("token").asString();
+    // [O3] only a store someone runs takes orders: the first guest runs them all here
+    db.sql("update stores set owner_id = (select id from users order by created_at limit 1) where owner_id is null").update();
   }
 
   Res call(String method, String path, Object body) throws Exception {

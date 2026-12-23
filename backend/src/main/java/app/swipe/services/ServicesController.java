@@ -30,6 +30,8 @@ public class ServicesController {
 
   public record Plus(boolean on) {}
 
+  public record Rating(Integer store, Integer courier, String comment) {}
+
   @GetMapping("/api/catalog/services")
   public Map<String, Object> catalog() {
     Map<String, Object> all = new java.util.LinkedHashMap<>(catalog.all());
@@ -61,6 +63,14 @@ public class ServicesController {
 
   @PostMapping("/api/services/orders/{id}/refund")
   public Map<String, Object> refund(@PathVariable String id, @RequestBody Refund r) { return orders.refund(Me.id(), id, r.kind(), r.lines()); }
+
+  /** [C3] */
+  @PostMapping("/api/services/orders/{id}/rating")
+  public Map<String, Object> rate(@PathVariable String id, @RequestBody Rating r) { return orders.rate(Me.id(), id, r.store(), r.courier(), r.comment()); }
+
+  /** [O4] Stores and market sellers that do not take orders right now. */
+  @GetMapping("/api/catalog/closed")
+  public Map<String, Object> closed() { return orders.closedNow(); }
 
   @PostMapping("/api/services/orders/{id}/address")
   public Map<String, Object> address(@PathVariable String id, @RequestBody Address a) { return orders.changeAddress(Me.id(), id, a.address()); }

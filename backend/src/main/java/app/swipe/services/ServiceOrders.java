@@ -65,11 +65,15 @@ public class ServiceOrders {
     checkId(user, p.id(), cfg.prefix());
     String mode = "pickup".equals(p.mode()) || st.pickup() ? "pickup" : "delivery";
     if (st.closed() != null && p.sched() == null) throw ApiException.invalid("slot", st.name() + " is closed now. Choose a time.");
+    if (StoreOrders.handles(st.svc())) takingOrders(st, p.lines());
     BigDecimal promo = null;
     if (p.promoCode() != null && !p.promoCode().isBlank()) {
       if (!"SWIPE50".equals(p.promoCode().trim().toUpperCase())) throw ApiException.invalid("promo", "This code is not valid or has expired.");
-      // an order the store rejected gives its code back
-      long used = db.sql("select count(*) from service_orders where user_id = ? and svc = ? and promo > 0 and status <> 'rejected'").params(user, st.svc()).query(Long.class).single();
+      // an order the store rejected, or that no store answered in time, gives its code back
+      long used = db.sql("""
+          select count(*) from service_orders o where o.user_id = ? and o.svc = ? and o.promo > 0 and o.status <> 'rejected'
+            and not (o.status = 'cancelled' and exists (select 1 from order_events e where e.order_ref = o.ref and e.to_status = 'cancelled' and e.actor_role = 'system'))""")
+          .params(user, st.svc()).query(Long.class).single();
       if (used > 0) throw ApiException.invalid("promo", "This code is for your first order in this service.");
       promo = new BigDecimal("50");
     }
@@ -83,8 +87,9 @@ public class ServiceOrders {
     }
     String pay = payMethod(p.pay(), cfg.payAtDoor());
     String address = !"delivery".equals(mode) ? null : gift.address != null ? gift.address : text(p.address(), 300, "address", "The address");
-    if ("market".equals(st.svc())) return placeMarket(user, p, cfg, st, q, mode, pay, extra, address);
-    UUID ref = insert(user, p.id(), cfg, st, st.name(), null, null, q, mode, pay, p.sched(), extra, address, empties, gift);
+    Door door = door(extra, mode, pay, st.svc(), p.lines());
+    if ("market".equals(st.svc())) return placeMarket(user, p, cfg, st, q, mode, pay, extra, address, door);
+    UUID ref = insert(user, p.id(), cfg, st, st.name(), null, null, q, mode, pay, p.sched(), extra, address, empties, gift, door);
     if ("balance".equals(pay)) {
       ledger.post(user, Posting.main("TRY"), q.total().negate(), category(st.svc()), "swipe " + cfg.name().toLowerCase() + " · " + st.name(),
           "service_order", p.id(), "pay", NO_BALANCE);
@@ -98,14 +103,14 @@ public class ServiceOrders {
    * page asked for; the others get a free one that says nothing about it, as each seller sees only their own.
    */
   private Map<String, Object> placeMarket(UUID user, Place p, Catalog.Config cfg, Catalog.Store st, Pricing.Quote q, String mode, String pay,
-                                          Map<String, Object> extra, String address) {
+                                          Map<String, Object> extra, String address, Door door) {
     UUID group = UUID.randomUUID();
     List<Map<String, Object>> packages = new ArrayList<>();
     BigDecimal promo = BigDecimal.ZERO;
     for (Pricing.Package pk : Pricing.packages(cfg, q)) {
       Pricing.Quote own = pk.quote();
       String id = packages.isEmpty() ? p.id() : freeId(user, cfg.prefix()), name = catalog.seller(pk.seller());
-      UUID ref = insert(user, id, cfg, st, name, pk.seller(), group, own, mode, pay, p.sched(), extra, address, 0, new Gift(null, null, null, null, false));
+      UUID ref = insert(user, id, cfg, st, name, pk.seller(), group, own, mode, pay, p.sched(), extra, address, 0, new Gift(null, null, null, null, false), door);
       promo = promo.add(own.promo());
       Map<String, Object> m = new LinkedHashMap<>();
       m.put("id", id); m.put("ref", ref); m.put("seller", pk.seller()); m.put("title", name); m.put("total", own.total()); m.put("sub", own.sub());
@@ -135,14 +140,15 @@ public class ServiceOrders {
 
   /** One order with its items and its first event. seller and group are only there for market. */
   private UUID insert(UUID user, String id, Catalog.Config cfg, Catalog.Store st, String title, String seller, UUID group, Pricing.Quote q, String mode,
-                      String pay, String sched, Map<String, Object> extra, String address, int empties, Gift gift) {
+                      String pay, String sched, Map<String, Object> extra, String address, int empties, Gift gift, Door door) {
     UUID ref = db.sql("""
         insert into service_orders (user_id, id, svc, store_id, title, mode, pay, subtotal, delivery, fees, tip, promo, discount, total, scheduled, stage_ms, extra, address,
-          deposit, empties, recipient_name, recipient_phone, card_message, anonymous, seller_id, group_id)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning ref""")
+          deposit, empties, recipient_name, recipient_phone, card_message, anonymous, seller_id, group_id, delivery_note, leave_at_door, cutlery, delivery_code)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning ref""")
         .params(user, id, st.svc(), st.id(), title, mode, pay, q.sub(), q.delivery(), q.fees(), q.tip(), q.promo(), q.discount(), q.total(),
             sched, cfg.stageMs(), json.writeValueAsString(extra), address,
-            q.deposit(), empties, gift.name, gift.phone, gift.message, gift.anonymous, seller, group).query(UUID.class).single();
+            q.deposit(), empties, gift.name, gift.phone, gift.message, gift.anonymous, seller, group, door.note, door.leave, door.cutlery,
+            "delivery".equals(mode) && !door.leave ? String.format("%04d", RANDOM.nextInt(10_000)) : null).query(UUID.class).single();
     events.add(ref, null, "placed", user, "customer", null);
     int n = 0;
     for (Pricing.PricedLine l : q.lines()) {
@@ -341,7 +347,11 @@ public class ServiceOrders {
           and e.note is distinct from 'Placed before the order flow' order by e.id desc limit 1) end,
         (select coalesce(jsonb_agg(jsonb_build_object('k', l.line_key, 'amount', l.out_refund) order by l.line_key), '[]')::text
          from service_order_lines l where l.user_id = o.user_id and l.order_id = o.id and l.out_refund is not null),
-        o.empties, case when o.svc = 'flowers' then o.address end, o.group_id, o.seller_id
+        o.empties, case when o.svc = 'flowers' then o.address end, o.group_id, o.seller_id,
+        case when o.status in ('placed', 'accepted', 'ready', 'picked_up') and not o.leave_at_door then o.delivery_code end,
+      """ + StoreOrders.ETA + """
+      , """ + StoreOrders.LATE + """
+      , o.leave_at_door, exists (select 1 from order_ratings r where r.order_ref = o.ref), o.prep_minutes
       from service_orders o where o.user_id = ?""";
 
   public List<Map<String, Object>> list(UUID user) {
@@ -363,6 +373,10 @@ public class ServiceOrders {
     m.put("deliveredAt", at == null ? null : at.toInstant());
     m.put("out", json.readTree(rs.getString(13))); m.put("empties", rs.getInt(14)); m.put("address", rs.getString(15));
     m.put("group", rs.getString(16)); m.put("seller", rs.getString(17));
+    m.put("code", rs.getString(18));
+    Timestamp eta = rs.getTimestamp(19);
+    m.put("eta", eta == null ? null : eta.toInstant()); m.put("late", rs.getBoolean(20)); m.put("leaveAtDoor", rs.getBoolean(21));
+    m.put("rated", rs.getBoolean(22)); m.put("prepMinutes", rs.getObject(23));
     return m;
   }
 
@@ -394,6 +408,77 @@ public class ServiceOrders {
   }
 
   private record Gift(String name, String phone, String address, String message, boolean anonymous) {}
+
+  private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+  /** [C1, D3] What the customer asks for at the door. */
+  private record Door(String note, boolean leave, boolean cutlery) {}
+
+  /**
+   * A note for the store and the courier (extra.dnote), leave it at the door (extra.door), cutlery (extra.cutlery, food only).
+   * [D2] Not at the door when it is paid there, when it is flowers (a gift is handed over) or when an item is for 18 and over.
+   */
+  private Door door(Map<String, Object> e, String mode, String pay, String svc, List<Pricing.Line> lines) {
+    String note = text(str(e.get("dnote")), 200, "dnote", "The note for the courier");
+    boolean leave = "delivery".equals(mode) && Boolean.TRUE.equals(e.get("door"));
+    if (leave && "door".equals(pay)) throw ApiException.invalid("door", "An order paid at the door can not be left there.");
+    if (leave && "flowers".equals(svc)) throw ApiException.invalid("door", "Flowers are handed to the recipient.");
+    if (leave && lines != null) {
+      for (Pricing.Line l : lines) {
+        if (l.item() != null && db.sql("select count(*) from items where id = ? and data->>'age' is not null").param(l.item()).query(Long.class).single() > 0) {
+          throw ApiException.invalid("door", "Something in your basket is for 18 and over, so the courier has to see your ID.");
+        }
+      }
+    }
+    return new Door(note, leave, "food".equals(svc) && Boolean.TRUE.equals(e.get("cutlery")));
+  }
+
+  /** [O3, O4] Only a store, or a market seller, that someone runs and that has not paused takes orders. */
+  private void takingOrders(Catalog.Store st, List<Pricing.Line> lines) {
+    if ("market".equals(st.svc())) {
+      for (Pricing.Line l : lines == null ? List.<Pricing.Line>of() : lines) {
+        var row = db.sql("select ms.name, ms.owner_id is not null and not ms.paused from items i join market_sellers ms on ms.id = i.seller where i.id = ?")
+            .param(l.item()).query((rs, i) -> new Object[] {rs.getString(1), rs.getBoolean(2)}).optional();
+        if (row.isPresent() && !(boolean) row.get()[1]) throw unavailable((String) row.get()[0]);
+      }
+      return;
+    }
+    boolean open = db.sql("select owner_id is not null and not paused from stores where id = ?").param(st.id()).query(Boolean.class).optional().orElse(false);
+    if (!open) throw unavailable(st.name());
+  }
+
+  private static ApiException unavailable(String name) {
+    return ApiException.conflict("store_unavailable", name + " is not taking orders right now. Try again later or choose another store.");
+  }
+
+  /** [O4] Stores and market sellers that do not take orders now, for the customer's pages. */
+  public Map<String, Object> closedNow() {
+    List<String> stores = db.sql("select id from stores where svc <> 'market' and (owner_id is null or paused) order by id").query(String.class).list();
+    List<String> sellers = db.sql("select id from market_sellers where owner_id is null or paused order by id").query(String.class).list();
+    return Map.of("stores", stores, "sellers", sellers);
+  }
+
+  /**
+   * [C3] Stars for the store and, for a delivery, the courier, once per order and only once it was delivered.
+   * The store sees the stars of an order and its average; the comment is kept for support.
+   */
+  @Transactional
+  public Map<String, Object> rate(UUID user, String id, Integer store, Integer courier, String comment) {
+    var o = db.sql("select ref, svc, status, store_id, seller_id, courier_id from service_orders where user_id = ? and id = ? for update").params(user, id)
+        .query((rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getObject(6, UUID.class)})
+        .optional().orElseThrow(() -> ApiException.notFound("Order " + id));
+    if (!StoreOrders.handles((String) o[1])) throw ApiException.conflict("not_rateable", "This order can not be rated here.");
+    if (!"delivered".equals(o[2])) throw ApiException.conflict("not_delivered", "You can rate an order once it is delivered.");
+    if (store == null || store < 1 || store > 5) throw ApiException.invalid("store", "Choose 1 to 5 stars for the store.");
+    if (courier != null && (courier < 1 || courier > 5)) throw ApiException.invalid("courier", "Choose 1 to 5 stars for the courier.");
+    if (courier != null && o[5] == null) throw ApiException.invalid("courier", "No courier brought this order.");
+    String c = text(comment, 300, "comment", "The comment");
+    int n = db.sql("""
+        insert into order_ratings (order_ref, user_id, store_id, seller_id, courier_id, store_stars, courier_stars, comment) values (?, ?, ?, ?, ?, ?, ?, ?)
+        on conflict (order_ref) do nothing""").params(o[0], user, o[3], o[4], o[5], store, courier, c).update();
+    if (n == 0) throw ApiException.conflict("already_rated", "You have already rated this order.");
+    return one(user, id);
+  }
 
   /** Who the flowers are for. The same rules as the page (flowers.js); a courier can not deliver without these. */
   private static Gift gift(Map<String, Object> e) {
