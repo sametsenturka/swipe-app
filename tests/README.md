@@ -43,6 +43,8 @@ Pattern tests (tab bar, sheet, carousel, toast, address picker, crypto risk line
 
 `tests/flow-store-orders.spec.ts` (SO1–SO13) walks express, water and flowers from basket to door with both panels: what to do per item, age check, bottle deposit and empties, delivery times, recipient, address change, anonymous sender, escaping, small phones; and out of stock and not delivered, the latter for food too. Same server and `SERVICES_URL` as above.
 
+`tests/flow-market-orders.spec.ts` (MK1–MK6) walks a market basket of two sellers: one payment, a package and a status per seller, a rejection that leaves the other package alone, the shared SWIPE50, cancelling one package, returns and help. Same server and `SERVICES_URL` as above; it also uses `seller2@example.com`.
+
 `tests/flow-services.spec.ts` (SV1–SV14) walks swipe services: food options, checkout, tip, cancel refund, dietary filter, express minimum, replacements and age check, photo list, market variants, per-seller shipping, instalments, price alert, ride PIN and safety, cash only for taxis, water subscription, flower recipient checks, help refund, one search, activity. Target: `SERVICES_URL` or `../01-prototypes/swipe-services.html`. For the standards suite add `?demo=full` to seed baskets and orders in every state (`F-100201` live food order, `R-100300` live ride), and `&theme=dark` for the dark theme.
 
 `tests/flow-invest.spec.ts` (INV1–INV22) walks SwipeFinance invest: risk profile gate, order ticket errors and review, options approval and quiz, payoff numbers, futures leverage gate, signed gains and losses, alerts, AI labels, no celebration, keyboard chart reading, portfolio chart = total, confirmed cancel, account opening with W-8BEN, offline pause, rejected far limit, Max chip, watchlists, opt-in dark theme. Target: `INVEST_URL` or `../01-prototypes/swipe-invest.html`. To run the standards suite on a ticket screen, add `?demo=pro` (risk profile and level 3 already set), for example `SWIPE_URL='file:///…/swipe-invest.html?demo=pro#order/NVDA/buy'`. Add `&sim=offline`, `&sim=stale`, `&sim=halt` or `&theme=dark` to test those states; V1 and V4 then check against the dark token values.
@@ -96,3 +98,9 @@ Against a local server (`dev` profile, database `swipe_test`): 93 of 93 flow tes
 Against a local server (`dev` profile, database `swipe_test`): 111 of 111 flow tests passed (93 from before, 18 new). Standards suite on 10 screens of services (baskets, checkouts, tracking, Activity), the swipe home and both signed-in panels: everything applicable passes except L2 on the panels (wider than 440px on purpose) and, on the swipe home, P4 (see above) and C1 (store names in the offers); neither is about this change.
 
 Changed: FS13 checked the timer with an express order. Express has a real status now, so it checks the same with a market order.
+
+## Market with real statuses (23 Dec 2026)
+
+Against a local server (`dev` profile, database `swipe_test`): 117 of 117 flow tests passed (111 from before, 6 new). Standards suite on 5 market screens: everything applicable passes; on the swipe home P4 and C1 fail as before.
+
+Changed: FS13 checked the timer with a market order. Market has a real status now, so it checks the same with a ride.

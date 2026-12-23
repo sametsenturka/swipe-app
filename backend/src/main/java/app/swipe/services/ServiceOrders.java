@@ -7,10 +7,13 @@ import app.swipe.ledger.Ledger.Posting;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -56,6 +59,9 @@ public class ServiceOrders {
   public Map<String, Object> place(UUID user, Place p) {
     Catalog.Store st = catalog.store(p.store());
     Catalog.Config cfg = catalog.config(st.svc());
+    // One order at a time per customer: the number and the code are checked and used without another basket in between. "no key"
+    // leaves room for rows that only point at the customer, such as order events and idempotency keys.
+    boolean plus = db.sql("select plus from users where id = ? for no key update").param(user).query(Boolean.class).single();
     checkId(user, p.id(), cfg.prefix());
     String mode = "pickup".equals(p.mode()) || st.pickup() ? "pickup" : "delivery";
     if (st.closed() != null && p.sched() == null) throw ApiException.invalid("slot", st.name() + " is closed now. Choose a time.");
@@ -67,7 +73,6 @@ public class ServiceOrders {
       if (used > 0) throw ApiException.invalid("promo", "This code is for your first order in this service.");
       promo = new BigDecimal("50");
     }
-    boolean plus = db.sql("select plus from users where id = ?").param(user).query(Boolean.class).single();
     Map<String, Object> extra = p.extra() == null ? Map.of() : p.extra();
     int empties = "water".equals(st.svc()) ? empties(extra.get("empties")) : 0;
     Gift gift = "flowers".equals(st.svc()) ? gift(extra) : new Gift(null, null, null, null, false);
@@ -78,27 +83,75 @@ public class ServiceOrders {
     }
     String pay = payMethod(p.pay(), cfg.payAtDoor());
     String address = !"delivery".equals(mode) ? null : gift.address != null ? gift.address : text(p.address(), 300, "address", "The address");
-    UUID ref = db.sql("""
-        insert into service_orders (user_id, id, svc, store_id, title, mode, pay, subtotal, delivery, fees, tip, promo, discount, total, scheduled, stage_ms, extra, address,
-          deposit, empties, recipient_name, recipient_phone, card_message, anonymous)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?) returning ref""")
-        .params(user, p.id(), st.svc(), st.id(), st.name(), mode, pay, q.sub(), q.delivery(), q.fees(), q.tip(), q.promo(), q.discount(), q.total(),
-            p.sched(), cfg.stageMs(), json.writeValueAsString(extra), address,
-            q.deposit(), empties, gift.name, gift.phone, gift.message, gift.anonymous).query(UUID.class).single();
-    if (StoreOrders.handles(st.svc())) events.add(ref, null, "placed", user, "customer", null);
-    int n = 0;
-    for (Pricing.PricedLine l : q.lines()) {
-      String key = l.line().k() != null ? l.line().k() : l.item().id() + "#" + (n++);
-      db.sql("insert into service_order_lines (user_id, order_id, line_key, item_id, qty, opts, unit_price, note, repl) values (?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)")
-          .params(user, p.id(), key, l.item().id(), l.line().q(), json.writeValueAsString(l.line().opts() == null ? Map.of() : l.line().opts()), l.unit(),
-              text(l.line().note(), 200, "cart", "The note for " + l.item().name()), "express".equals(st.svc()) ? repl(l.line().repl()) : null).update();
-    }
+    if ("market".equals(st.svc())) return placeMarket(user, p, cfg, st, q, mode, pay, extra, address);
+    UUID ref = insert(user, p.id(), cfg, st, st.name(), null, null, q, mode, pay, p.sched(), extra, address, empties, gift);
     if ("balance".equals(pay)) {
       ledger.post(user, Posting.main("TRY"), q.total().negate(), category(st.svc()), "swipe " + cfg.name().toLowerCase() + " · " + st.name(),
           "service_order", p.id(), "pay", NO_BALANCE);
     }
     return Map.of("id", p.id(), "ref", ref, "total", q.total(), "sub", q.sub(), "delivery", q.delivery(), "fees", q.fees(), "promo", q.promo(),
         "discount", q.discount(), "deposit", q.deposit(), "balances", ledger.balances(user));
+  }
+
+  /**
+   * A market basket becomes one order per seller, all in this transaction, and is paid once. The first package has the number the
+   * page asked for; the others get a free one that says nothing about it, as each seller sees only their own.
+   */
+  private Map<String, Object> placeMarket(UUID user, Place p, Catalog.Config cfg, Catalog.Store st, Pricing.Quote q, String mode, String pay,
+                                          Map<String, Object> extra, String address) {
+    UUID group = UUID.randomUUID();
+    List<Map<String, Object>> packages = new ArrayList<>();
+    BigDecimal promo = BigDecimal.ZERO;
+    for (Pricing.Package pk : Pricing.packages(cfg, q)) {
+      Pricing.Quote own = pk.quote();
+      String id = packages.isEmpty() ? p.id() : freeId(user, cfg.prefix()), name = catalog.seller(pk.seller());
+      UUID ref = insert(user, id, cfg, st, name, pk.seller(), group, own, mode, pay, p.sched(), extra, address, 0, new Gift(null, null, null, null, false));
+      promo = promo.add(own.promo());
+      Map<String, Object> m = new LinkedHashMap<>();
+      m.put("id", id); m.put("ref", ref); m.put("seller", pk.seller()); m.put("title", name); m.put("total", own.total()); m.put("sub", own.sub());
+      m.put("delivery", own.delivery()); m.put("promo", own.promo()); m.put("discount", own.discount());
+      m.put("items", own.lines().stream().map(l -> l.item().id()).distinct().toList());
+      packages.add(m);
+    }
+    if ("balance".equals(pay)) {
+      String from = packages.size() == 1 ? (String) packages.get(0).get("title") : packages.size() + " sellers";
+      ledger.post(user, Posting.main("TRY"), q.total().negate(), category(st.svc()), "swipe market · " + from, "service_order_group", group.toString(), "pay", NO_BALANCE);
+    }
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("id", p.id()); m.put("ref", packages.get(0).get("ref")); m.put("group", group); m.put("total", q.total()); m.put("sub", q.sub());
+    m.put("delivery", q.delivery()); m.put("fees", q.fees()); m.put("promo", promo); m.put("discount", q.discount()); m.put("deposit", q.deposit());
+    m.put("packages", packages); m.put("balances", ledger.balances(user));
+    return m;
+  }
+
+  /** A random number this customer has not used. Safe because {@link #place} holds the customer's row. */
+  private String freeId(UUID user, String prefix) {
+    for (int i = 0; i < 50; i++) {
+      String id = prefix + "-" + String.format("%06d", ThreadLocalRandom.current().nextInt(1_000_000));
+      if (!used(user, id)) return id;
+    }
+    throw new IllegalStateException("no free order number");
+  }
+
+  /** One order with its items and its first event. seller and group are only there for market. */
+  private UUID insert(UUID user, String id, Catalog.Config cfg, Catalog.Store st, String title, String seller, UUID group, Pricing.Quote q, String mode,
+                      String pay, String sched, Map<String, Object> extra, String address, int empties, Gift gift) {
+    UUID ref = db.sql("""
+        insert into service_orders (user_id, id, svc, store_id, title, mode, pay, subtotal, delivery, fees, tip, promo, discount, total, scheduled, stage_ms, extra, address,
+          deposit, empties, recipient_name, recipient_phone, card_message, anonymous, seller_id, group_id)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning ref""")
+        .params(user, id, st.svc(), st.id(), title, mode, pay, q.sub(), q.delivery(), q.fees(), q.tip(), q.promo(), q.discount(), q.total(),
+            sched, cfg.stageMs(), json.writeValueAsString(extra), address,
+            q.deposit(), empties, gift.name, gift.phone, gift.message, gift.anonymous, seller, group).query(UUID.class).single();
+    events.add(ref, null, "placed", user, "customer", null);
+    int n = 0;
+    for (Pricing.PricedLine l : q.lines()) {
+      String key = l.line().k() != null ? l.line().k() : l.item().id() + "#" + (n++);
+      db.sql("insert into service_order_lines (user_id, order_id, line_key, item_id, qty, opts, unit_price, note, repl) values (?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)")
+          .params(user, id, key, l.item().id(), l.line().q(), json.writeValueAsString(l.line().opts() == null ? Map.of() : l.line().opts()), l.unit(),
+              text(l.line().note(), 200, "cart", "The note for " + l.item().name()), "express".equals(st.svc()) ? repl(l.line().repl()) : null).update();
+    }
+    return ref;
   }
 
   @Transactional
@@ -153,14 +206,10 @@ public class ServiceOrders {
         default -> "The store has started on your order, so it can not be cancelled now. Use help instead.";
       });
     }
-    // Orders a store moves on go by their real status, checked above. Market and rides are still timed.
+    // Orders a store moves on go by their real status, checked above. Rides are still timed.
     long age = Instant.now().toEpochMilli() - o.placedAt.toEpochMilli();
     BigDecimal fee = BigDecimal.ZERO;
-    if ("ride".equals(o.svc)) {
-      if (o.sched == null && age > RIDE_FREE_CANCEL_MS + 5000) fee = RIDE_CANCEL_FEE.min(o.total);
-    } else if (!StoreOrders.handles(o.svc) && o.sched == null && Math.floorDiv(age, o.stageMs) > 0) {
-      throw ApiException.conflict("not_cancellable", "The store has started on your order, so it can not be cancelled now. Use help instead.");
-    }
+    if ("ride".equals(o.svc) && o.sched == null && age > RIDE_FREE_CANCEL_MS + 5000) fee = RIDE_CANCEL_FEE.min(o.total);
     db.sql("update service_orders set status = 'cancelled' where user_id = ? and id = ?").params(user, id).update();
     if (StoreOrders.handles(o.svc)) events.add(o.ref, "placed", "cancelled", user, "customer", null);
     BigDecimal back = o.total.subtract(o.refunded).subtract(fee);
@@ -188,16 +237,17 @@ public class ServiceOrders {
       amt = first == 1 ? o.delivery.min(o.total) : BigDecimal.ZERO;
     } else if (Set.of("missing", "wrong", "quality", "damaged").contains(kind)) {
       if (lineKeys == null || lineKeys.isEmpty()) throw ApiException.invalid("help", "Choose at least one item.");
-      BigDecimal lines = BigDecimal.ZERO;
+      BigDecimal lines = BigDecimal.ZERO, before = depositLeft(o.ref);
       for (String k : lineKeys) {
         var row = db.sql("select unit_price * qty, refunded from service_order_lines where user_id = ? and order_id = ? and line_key = ? for update")
             .params(user, id, k).query((rs, i) -> new Object[] {rs.getBigDecimal(1), rs.getBoolean(2)}).optional()
             .orElseThrow(() -> ApiException.invalid("help", "That item is not in this order."));
         if ((boolean) row[1]) continue;
         lines = lines.add((BigDecimal) row[0]);
-        db.sql("update service_order_lines set refunded = true where user_id = ? and order_id = ? and line_key = ?").params(user, id, k).update();
+        db.sql("update service_order_lines set refunded = true, missing = ? where user_id = ? and order_id = ? and line_key = ?").params("missing".equals(kind), user, id, k).update();
       }
-      amt = paidFor(lines, o.sub, o.discount);
+      // a bottle that never came needs no deposit; a damaged one is still at the customer's
+      amt = paidFor(lines, o.sub, o.off).add(before.subtract(depositLeft(o.ref)));
     } else {
       amt = BigDecimal.ZERO;
     }
@@ -258,10 +308,19 @@ public class ServiceOrders {
     return Map.of("charged", extra, "fare", fare, "balances", ledger.balances(user));
   }
 
-  /** What the customer really paid for these items: their price less their share of the store offer. */
+  /** What the customer really paid for these items: their price less their share of the store offer or the promo code. */
   static BigDecimal paidFor(BigDecimal lines, BigDecimal sub, BigDecimal discount) {
     if (discount.signum() == 0 || sub.signum() == 0) return lines;
     return Money.r2(lines.subtract(discount.multiply(lines).divide(sub, 6, java.math.RoundingMode.HALF_UP)));
+  }
+
+  /** The part of the paid deposit for the bottles the customer has: not those taken out by the store or reported missing. */
+  private BigDecimal depositLeft(UUID ref) {
+    return db.sql("""
+        select o.deposit, o.empties, coalesce(sum(l.qty) filter (where i.data->>'carboy' is not null and l.out_refund is null and not l.missing), 0)
+        from service_orders o left join service_order_lines l on l.user_id = o.user_id and l.order_id = o.id left join items i on i.id = l.item_id
+        where o.ref = ? group by o.ref, o.deposit, o.empties""").param(ref)
+        .query((rs, i) -> Pricing.depositLeft(rs.getBigDecimal(1), rs.getInt(3), rs.getInt(2))).single();
   }
 
   static String rideName(String type) {
@@ -270,8 +329,8 @@ public class ServiceOrders {
 
   /**
    * What the customer sees of an order. When a store and a courier move it on, also why it ended early, the first name of the
-   * courier who has it, when it was delivered and what the store took out; empty for market and rides. Orders closed by the
-   * V7 and V8 migrations have no known delivery time.
+   * courier who has it, when it was delivered and what the store took out; empty for rides. group is shared
+   * by the packages of one market basket, seller is whose package it is. Orders closed by the V7, V8 and V9 migrations have no known delivery time.
    */
   private static final String CUSTOMER_VIEW = """
       select o.id, o.svc, o.title, o.total, o.refunded, o.status, o.pay, o.placed_at, o.ref,
@@ -282,7 +341,7 @@ public class ServiceOrders {
           and e.note is distinct from 'Placed before the order flow' order by e.id desc limit 1) end,
         (select coalesce(jsonb_agg(jsonb_build_object('k', l.line_key, 'amount', l.out_refund) order by l.line_key), '[]')::text
          from service_order_lines l where l.user_id = o.user_id and l.order_id = o.id and l.out_refund is not null),
-        o.empties, case when o.svc = 'flowers' then o.address end
+        o.empties, case when o.svc = 'flowers' then o.address end, o.group_id, o.seller_id
       from service_orders o where o.user_id = ?""";
 
   public List<Map<String, Object>> list(UUID user) {
@@ -303,15 +362,16 @@ public class ServiceOrders {
     Timestamp at = rs.getTimestamp(12);
     m.put("deliveredAt", at == null ? null : at.toInstant());
     m.put("out", json.readTree(rs.getString(13))); m.put("empties", rs.getInt(14)); m.put("address", rs.getString(15));
+    m.put("group", rs.getString(16)); m.put("seller", rs.getString(17));
     return m;
   }
 
   private record Order(String svc, String title, String pay, String status, BigDecimal total, BigDecimal delivery,
                        BigDecimal tip, BigDecimal refunded, String sched, long stageMs, Instant placedAt,
-                       BigDecimal sub, BigDecimal discount, UUID ref) {}
+                       BigDecimal sub, BigDecimal off, UUID ref) {}
 
   private Order order(UUID user, String id) {
-    return db.sql("select svc, title, pay, status, total, delivery, tip, refunded, scheduled, stage_ms, placed_at, subtotal, discount, ref from service_orders where user_id = ? and id = ? for update")
+    return db.sql("select svc, title, pay, status, total, delivery, tip, refunded, scheduled, stage_ms, placed_at, subtotal, promo + discount, ref from service_orders where user_id = ? and id = ? for update")
         .params(user, id).query((rs, i) -> new Order(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
             rs.getBigDecimal(5), rs.getBigDecimal(6), rs.getBigDecimal(7), rs.getBigDecimal(8), rs.getString(9), rs.getLong(10),
             rs.getTimestamp(11).toInstant(), rs.getBigDecimal(12), rs.getBigDecimal(13), rs.getObject(14, UUID.class))).optional().orElseThrow(() -> ApiException.notFound("Order " + id));
@@ -319,9 +379,11 @@ public class ServiceOrders {
 
   private void checkId(UUID user, String id, String prefix) {
     if (id == null || !id.matches("[A-Z]-\\d{6}") || !id.startsWith(prefix + "-")) throw ApiException.invalid("id", "Order number is not valid.");
-    if (db.sql("select count(*) from service_orders where user_id = ? and id = ?").params(user, id).query(Long.class).single() > 0) {
-      throw ApiException.conflict("duplicate", "This order was already placed.");
-    }
+    if (used(user, id)) throw ApiException.conflict("duplicate", "This order was already placed.");
+  }
+
+  private boolean used(UUID user, String id) {
+    return db.sql("select count(*) from service_orders where user_id = ? and id = ?").params(user, id).query(Long.class).single() > 0;
   }
 
   /** Optional free text: blank becomes null, too long is refused rather than cut (a note may be about an allergy). */

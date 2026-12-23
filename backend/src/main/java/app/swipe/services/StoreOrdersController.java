@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** The seller's and the courier's side of an order: food, express, water and flowers. */
+/** The seller's and the courier's side of an order: food, express, water, flowers and market. */
 @RestController
 public class StoreOrdersController {
   private final StoreOrders orders;

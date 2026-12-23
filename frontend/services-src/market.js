@@ -1,14 +1,20 @@
 /* swipe market — benchmarks: Trendyol, Hepsiburada, Amazon */
 SVC.market = {name:'Market', home:'mhome', prefix:'M', tag:() => tagOf('market'), plusFreeOver:0, timing:false, itemNote:false, stageMs:25000, rateStore:'The product and seller', rateCourier:false,
-  stages:[['Order confirmed', 'The seller has your order'], ['Preparing', 'The seller is packing it'], ['Shipped', 'With the cargo company · tracking 7281 4402 19'], ['Out for delivery', 'Arrives today by 19:00'], ['Delivered', 'Delivered to your door']],
-  doneText:o => 'Delivered. You can return it free until ' + dayLabel(15) + '.',
-  helpKinds:[['damaged', 'Arrived damaged'], ['wrong', 'Wrong product or size'], ['missing', 'Missing item'], ['late', 'Not arrived'], ['other', 'Something else']],
+  real:{who:'The seller', placed:'Waiting for the seller to accept', working:'The seller is preparing your package', packed:'Packed'},
+  stages:[['Order sent', 'Waiting for the seller to accept'], ['Preparing', 'The seller is preparing your package'], ['On the way', 'Your courier has your package'], ['Delivered', 'At your door']],
+  doneText:o => 'Delivered.',
+  helpKinds:[['damaged', 'Arrived damaged'], ['wrong', 'Wrong product or size'], ['missing', 'Missing item'], ['late', 'Arrived late'], ['other', 'Something else']],
   checkoutExtras:st => { const f = fees(st); return `<div class="sh"><h2>Installments</h2></div><p class="body">On a credit card you can pay in installments. Prices below include the bank’s interest.</p>
     <div role="radiogroup" aria-label="Installments">${[[1, 'Single payment', tl(f.sub)], [3, '3 installments', '3 × ' + tl(f.sub / 3) + ' · no interest'], [6, '6 installments', '6 × ' + tl(f.sub * 1.09 / 6) + ' · total ' + tl(f.sub * 1.09)]].map(([k, l, s]) => radio('inst', String(k), String(CO.extra.inst || 1), l, s, S.pay !== 'card' && k > 1 ? ' disabled' : '')).join('')}</div>
     ${S.pay !== 'card' ? '<p class="body">Installments need the card.</p>' : ''}
-    <div class="sh"><h2>Delivery</h2></div><p class="body">${mDelivery()}. Shipping is free from each seller over ₺500; otherwise ₺49.99 per seller.</p>`; },
-  trackExtras:(o, st) => `${st >= 2 ? `<div class="card" style="margin-bottom:12px"><small>Cargo</small><b>Tracking 7281 4402 19</b><small class="d">Arrives ${st >= 3 ? 'today by 19:00' : dayLabel(2)}. ${st < 3 ? 'You can change the address until it is out for delivery.' : ''}</small></div>` : ''}${orderDone(o) ? `<button type="button" class="btn secondary full" data-go="mreturn/${o.id}" style="margin-bottom:12px">${ico(I.return)}Return an item</button>` : ''}`
+    <div class="sh"><h2>Delivery</h2></div><p class="body">${mDelivery()}. Shipping is free from each seller over ₺500; otherwise ₺49.99 per seller.${sellersIn(st) > 1 ? ` This order comes in ${sellersIn(st)} packages, one from each seller.` : ''}</p>`; },
+  trackExtras:o => canReturn(o) ? `<p class="body">Free returns until ${returnUntil(o)}.</p><button type="button" class="btn secondary full" data-go="mreturn/${o.id}" style="margin-bottom:12px">${ico(I.return)}Return an item</button>` : ''
 };
+const sellersIn = st => new Set((S.carts[st.id] || []).map(l => ITEMS[l.item].seller)).size;
+/* 15 days from the delivery; from the order when the time of delivery is not known */
+const returnLeft = o => ORDERS.day(o.srv?.deliveredAt || o.at) + 15 - ORDERS.day(NOW());
+const returnUntil = o => dayLabel(returnLeft(o));
+const canReturn = o => orderDone(o) && !orderOff(o) && returnLeft(o) >= 0;
 const mDelivery = () => 'Arrives ' + dayLabel(2) + ' to ' + ADDR().label;
 const SELLERS = {nw:{n:'Northwind Audio', r:9.6, f:'12.4k'}, ka:{n:'Kadıköy Textile', r:9.2, f:'3.1k'}, ev:{n:'Evim Home', r:8.9, f:'8.8k'}, sp:{n:'Peak Sports', r:9.4, f:'5.2k'}, bk:{n:'Kitapçı', r:9.8, f:'21k'}};
 const MP = (id, cat, n, price, sel, x={}) => ({id, sec:cat, n, price, seller:sel, ...x});
@@ -85,14 +91,15 @@ SVC.market.storeView = () => R.mhome();
 
 /* returns (Trendyol "Kolay iade") */
 let RET = {};
-R.mreturn = id => { const o = S.orders.find(x => x.id === id); RET = RET.id === id ? RET : {id, items:{}, why:null, how:'pickup'};
-  return bar('Return an item') + `<div class="pad"><h2 class="h">Which item?</h2><p class="body">Free returns until ${dayLabel(15)}. Refund goes back to how you paid within 1 day of the seller receiving it.</p>
-  ${o.lines.map(l => `<label class="check" style="border-bottom:1px solid var(--line);margin:0"><input type="checkbox" data-ret="${esc(l.k)}"${RET.items[l.k] ? ' checked' : ''}><span style="flex:1">${esc(ITEMS[l.item].n)}${Object.values(l.opts || {}).length ? ' · ' + esc(Object.values(l.opts).join(', ')) : ''}</span><span class="mute">${tl(unitPrice(l) * l.q)}</span></label>`).join('')}
+R.mreturn = id => { const o = S.orders.find(x => x.id === id); if (!o || !canReturn(o)) return bar('Return an item') + `<div class="pad"><p class="empty">${!o ? 'This order is no longer available.' : orderDone(o) && !orderOff(o) ? 'The 15 days for returning this package are over.' : orderOff(o) ? 'This package never arrived, so there is nothing to return.' : 'You can return an item once this package is delivered.'}</p></div>${note()}`;
+  RET = RET.id === id ? RET : {id, items:{}, why:null, how:'pickup'};
+  return bar('Return an item') + `<div class="pad"><h2 class="h">Which item?</h2><p class="body">Free returns until ${returnUntil(o)}. Refund goes back to how you paid within 1 day of the seller receiving it.</p>
+  ${o.lines.filter(l => !outOf(o, l)).map(l => `<label class="check" style="border-bottom:1px solid var(--line);margin:0"><input type="checkbox" data-ret="${esc(l.k)}"${RET.items[l.k] ? ' checked' : ''}><span style="flex:1">${esc(ITEMS[l.item].n)}${Object.values(l.opts || {}).length ? ' · ' + esc(Object.values(l.opts).join(', ')) : ''}</span><span class="mute">${tl(unitPrice(l) * l.q)}</span></label>`).join('')}
   <div class="field" style="margin-top:16px"><label for="rWhy">Reason</label><span class="selw"><select id="rWhy" class="inp"><option value="">Choose a reason</option>${['Too small', 'Too big', 'Not as described', 'Damaged or faulty', 'Changed my mind'].map(r => `<option${RET.why === r ? ' selected' : ''}>${r}</option>`).join('')}</select></span><p class="err" id="rWhyErr" hidden></p></div>
   <div class="field"><span class="lbl" id="hl">How to send it</span><div role="radiogroup" aria-labelledby="hl">${radio('rhow', 'pickup', RET.how, 'Courier picks it up', 'Tomorrow 09:00–18:00 from ' + esc(ADDR().label))}${radio('rhow', 'drop', RET.how, 'Drop it at a cargo point', 'Show a code; nearest point 300 m away')}</div></div>
   <p class="err" id="retErr" hidden></p></div>${note()}<div class="dock"><button type="button" class="btn primary" id="retGo">Create return</button></div>`; };
 RADIO.rhow = v => { RET.how = v; rerender(); };
-after.mreturn = id => { document.querySelectorAll('[data-ret]').forEach(c => c.addEventListener('change', () => { RET.items[c.dataset.ret] = c.checked; }));
+after.mreturn = id => { if (!$('retGo')) return; document.querySelectorAll('[data-ret]').forEach(c => c.addEventListener('change', () => { RET.items[c.dataset.ret] = c.checked; }));
   $('rWhy').addEventListener('change', e => { RET.why = e.target.value; });
   $('retGo').addEventListener('click', () => { if (!Object.values(RET.items).some(Boolean)) return showErr('ret', 'Choose at least one item.'); if (!RET.why) return showErr('rWhy', 'Choose a reason.');
     const o = S.orders.find(x => x.id === id); o.ret = {how:RET.how, code:'IAD-' + id.slice(-4)}; save();

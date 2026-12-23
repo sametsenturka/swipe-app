@@ -309,7 +309,7 @@ final class SamplePerson {
         "Home, " + home.get("line") + ", " + home.get("area")));
     BigDecimal back = BigDecimal.ZERO;
     if (cancel) cancel(oid);
-    if (!svc.equals("market")) history(at, oid, cancel); // before the refund: help is only there for delivered orders
+    history(at, oid, cancel); // before the refund: help is only there for delivered orders
     if (refund && !cancel) back = new BigDecimal(String.valueOf(s.orders.refund(id, oid, "missing", List.of("k0")).get("refunded")));
     s.db.sql("update service_orders set placed_at = ? where user_id = ? and id = ?").params(Timestamp.from(at), id, oid).update();
     double total = ((Number) got.get("total")).doubleValue();
@@ -319,12 +319,16 @@ final class SamplePerson {
     Map<String, Object> o = map("id", oid, "svc", svc, "store", store, "title", s.storeNames.get(store), "lines", shown, "sub", got.get("sub"), "del", got.get("delivery"),
         "fees", got.get("fees"), "tip", tip, "promo", 0, "off", got.get("discount"), "deposit", got.get("deposit"), "total", total, "at", at.toEpochMilli(), "etaMin", 30, "mode", "delivery", "pay", pay,
         "sched", null, "addr", "Home, " + home.get("area"), "status", cancel ? "cancelled" : "placed", "extra", extra, "stageMs", 18000);
+    if (got.get("packages") instanceof List<?> packages) { // market: one item, so one package
+      Map<?, ?> own = (Map<?, ?>) packages.get(0);
+      o.put("title", own.get("title")); o.put("seller", own.get("seller")); o.put("group", String.valueOf(got.get("group")));
+    }
     if (back.signum() > 0) o.put("refund", back);
     if (!cancel && r.nextBoolean()) o.put("rated", true);
     svcOrders.add(o);
   }
 
-  /** Past orders are over: without this they would wait in the seller's list for ever. Market has no such list. */
+  /** Past orders are over: without this they would wait in the seller's list for ever. */
   private void history(Instant at, String oid, boolean cancelled) {
     UUID ref = s.db.sql("select ref from service_orders where user_id = ? and id = ?").params(id, oid).query(UUID.class).single();
     s.db.sql("update order_events set created_at = ? where order_ref = ?").params(Timestamp.from(at), ref).update();

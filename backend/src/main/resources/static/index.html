@@ -213,12 +213,12 @@ $('svc').innerHTML=SVC.map(s=>`<button type="button" class="tile" data-open="swi
 /* live order: the newest order still on its way, with the same stages and timing as its tracking page.
    Read from this device's copy of the services app, or the account's copy on the server when that is newer.
    A finished order stays as delivered for two minutes; with no order the greeting shows.
-   Food, express, water and flowers go by their real status instead: the server's list, or the one last saved with the order
+   Food, express, water, flowers and market go by their real status instead: the server's list, or the one last saved with the order
    (o.srv). Orders the server does not know keep the timer. One that was rejected or not delivered comes first, for two minutes
    after it was first seen (o.rejAt). */
 const STG={express:['Order received|Received','Packed','On the way','Delivered'],food:['Order sent|Sent','Preparing','On the way','Delivered'],
 flowers:['Order received|Received','Being arranged|Arranging','On the way','Delivered'],water:['Order sent|Sent','On the way','Delivered'],
-market:['Order confirmed|Confirmed','Preparing','Shipped','Out for delivery|Out today','Delivered'],
+market:['Order sent|Sent','Preparing','On the way','Delivered'],
 ride:['Driver on the way|On the way','Your driver is here|Here','On your trip|On trip','You have arrived|Arrived']};
 const LATE=120000,lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 let cloud=null;
@@ -237,13 +237,13 @@ const slot=o=>ORDERS.when(o.svc,o.at,o.sched,Date.now())??String(o.sched);
 /* {o, st, done, keep, part (0–1), min, names, head} of an order with a real status; bad: it ended without arriving */
 const live=(o,s,now)=>{const pick=o.mode==='pickup',all=pick?PICK:STG[o.svc],last=all.length-1,st=ORDERS.step(o.svc,o.mode,s.status),bad=ORDERS.failed(s.status),done=st===last||bad,names=bad?[]:all;
 return{o,st,bad,done,names,part:Math.max(bad?0:.04,st/last),keep:bad?now-(o.rejAt||0)<LATE:st>=0&&!(o.sched&&s.status==='placed')&&(!done||!!s.deliveredAt&&now-new Date(s.deliveredAt)<LATE),
-min:done||o.sched||pick&&st===2?0:Math.max(0,Math.ceil((o.etaMin||0)-(now-o.at)/60000)),head:bad?ORDERS.failedHead(s.status):o.sched&&s.status==='accepted'?'Accepted for '+slot(o):null}};
+min:done||o.sched||o.svc==='market'||pick&&st===2?0:Math.max(0,Math.ceil((o.etaMin||0)-(now-o.at)/60000)),head:bad?ORDERS.failedHead(s.status):o.sched&&s.status==='accepted'?'Accepted for '+slot(o):null}};
 const timed=(o,now)=>{const names=STG[o.svc],n=names.length-1,ms=o.stageMs||18000,past=now-o.at,end=n*ms,st=Math.min(n,Math.floor(past/ms));
 return{o,st,done:past>=end,names,part:past/end,keep:!o.sched&&past<end+LATE,min:past<end&&o.etaMin&&o.svc!=='market'&&o.svc!=='ride'?Math.max(1,Math.round(o.etaMin*(end-past)/end)):0,head:st<0?'Finding your driver':null}};
 /* the services app writes the same note with the same id, so there is one per order whoever sees it first; waits for the account's copy */
 const tellFailed=()=>{const isNew=o=>{const r=real[o.id];return !!r&&r.svc===o.svc&&ORDERS.failed(r.status)&&(o.srv||{}).status!==r.status};
 if(!cloud||!orders().some(isNew))return;
-saveSvc(d=>{d.inbox=d.inbox||[];d.orders.filter(isNew).forEach(o=>{const r=real[o.id],n=ORDERS.failedNote(o,r.status);o.rejAt=Date.now();
+saveSvc(d=>{d.inbox=d.inbox||[];d.orders.filter(isNew).forEach(o=>{const r=real[o.id],n=ORDERS.failedNote(o,r.status,ORDERS.rest(o,d.orders,x=>(real[x.id]||x.srv||x).status));o.rejAt=Date.now();
 o.srv={status:r.status,reason:r.reason,courier:r.courier,deliveredAt:null,refunded:+r.refunded||0,out:r.out,empties:r.empties,address:r.address};
 if(!d.inbox.some(x=>x.id===n.id))d.inbox.unshift(n)})});paintMe()};
 const askReal=()=>{const h=auth();if(!h||asking)return;asking=true;getJ('/api/services/orders',h).then(L=>{if(Array.isArray(L)){real=Object.fromEntries(L.filter(x=>ORDERS.has(x.svc)).map(x=>[x.id,x]));tellFailed();paintLive();paintAgain()}}).finally(()=>{asking=false})};

@@ -24,9 +24,12 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 public class StoreOrders {
-  /** The services with this flow. Market orders and rides are still timed. */
-  private static final Set<String> SERVICES = Set.of("food", "express", "water", "flowers");
-  private static final String IN_FLOW = "o.svc in ('food', 'express', 'water', 'flowers')";
+  /** The services with this flow. Rides are still timed. */
+  private static final Set<String> SERVICES = Set.of("food", "express", "water", "flowers", "market");
+  private static final String IN_FLOW = "o.svc in ('food', 'express', 'water', 'flowers', 'market')";
+  /** Whose order it is: the owner of the store, in the market the owner of the seller. Owning the market itself gives nothing. */
+  private static final String STORE = "join stores s on s.id = o.store_id left join market_sellers ms on ms.id = o.seller_id",
+      OWNER = "case when o.svc = 'market' then ms.owner_id else s.owner_id end";
   private static final Set<String> STATUSES = Set.of("placed", "accepted", "ready", "picked_up", "delivered", "undelivered", "rejected", "cancelled");
   /** Why a courier could not deliver. Kept as the note of the event; the pages have the words. */
   private static final Set<String> UNDELIVERED = Set.of("nobody_home", "no_id", "wrong_address");
@@ -46,7 +49,7 @@ public class StoreOrders {
   static boolean handles(String svc) { return SERVICES.contains(svc); }
 
   private record Order(UUID ref, UUID customer, String id, String title, String mode, String pay, String status, BigDecimal total,
-                       BigDecimal refunded, UUID courier, BigDecimal sub, BigDecimal off, int empties) {}
+                       BigDecimal refunded, UUID courier, BigDecimal sub, BigDecimal off, int empties, BigDecimal deposit) {}
 
   // ── seller ──
 
@@ -90,7 +93,7 @@ public class StoreOrders {
 
   /**
    * Takes an item the store does not have out of an accepted order. The customer gets back what they paid for it: less its share
-   * of the store offer or the promo code, plus the bottle deposit that is no longer needed. The item counts as refunded, so help
+   * of the store offer or the promo code, plus the bottle deposit that was paid and is no longer needed. The item counts as refunded, so help
    * does not pay for it again.
    */
   @Transactional
@@ -107,7 +110,7 @@ public class StoreOrders {
     if (items.stream().filter(x -> !x.out).count() < 2) throw ApiException.conflict("last_item", "This is the last item left. Reject the order instead.");
 
     int bottles = items.stream().filter(x -> x.carboy && !x.out).mapToInt(Item::qty).sum(), left = bottles - (it.carboy ? it.qty : 0);
-    BigDecimal deposit = Pricing.deposit(bottles, o.empties).subtract(Pricing.deposit(left, o.empties));
+    BigDecimal deposit = Pricing.depositLeft(o.deposit, bottles, o.empties).subtract(Pricing.depositLeft(o.deposit, left, o.empties));
     BigDecimal back = ServiceOrders.paidFor(it.price, o.sub, o.off).add(deposit).min(o.total.subtract(o.refunded)).max(BigDecimal.ZERO);
     db.sql("update service_order_lines set out_refund = ?, refunded = true where user_id = ? and order_id = ? and line_key = ?")
         .params(back, o.customer, o.id, line).update();
@@ -199,18 +202,18 @@ public class StoreOrders {
 
   private Order lock(UUID ref) {
     return db.sql("""
-        select o.ref, o.user_id, o.id, o.title, o.mode, o.pay, o.status, o.total, o.refunded, o.courier_id, o.subtotal, o.promo + o.discount, o.empties
+        select o.ref, o.user_id, o.id, o.title, o.mode, o.pay, o.status, o.total, o.refunded, o.courier_id, o.subtotal, o.promo + o.discount, o.empties, o.deposit
         from service_orders o where o.ref = ? and\s""" + IN_FLOW + " for update").param(ref)
         .query((rs, i) -> new Order(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getString(5),
             rs.getString(6), rs.getString(7), rs.getBigDecimal(8), rs.getBigDecimal(9), rs.getObject(10, UUID.class),
-            rs.getBigDecimal(11), rs.getBigDecimal(12), rs.getInt(13)))
+            rs.getBigDecimal(11), rs.getBigDecimal(12), rs.getInt(13), rs.getBigDecimal(14)))
         .optional().orElseThrow(StoreOrders::notFound);
   }
 
   /** Someone else's order answers like one that does not exist. */
   private Order ofSeller(UUID seller, UUID ref) {
     Order o = lock(ref);
-    long mine = db.sql("select count(*) from stores s join service_orders o on o.store_id = s.id where o.ref = ? and s.owner_id = ?")
+    long mine = db.sql("select count(*) from service_orders o " + STORE + " where o.ref = ? and " + OWNER + " = ?")
         .params(ref, seller).query(Long.class).single();
     if (mine == 0) throw notFound();
     return o;
@@ -244,17 +247,17 @@ public class StoreOrders {
          from service_order_lines l join items i on i.id = l.item_id where l.user_id = o.user_id and l.order_id = o.id) as lines,
       """ + REASON + """
        as reason
-      from service_orders o join stores s on s.id = o.store_id join users u on u.id = o.user_id
-      where\s""" + IN_FLOW + " and s.owner_id = ?";
+      from service_orders o\s""" + STORE + " join users u on u.id = o.user_id where " + IN_FLOW + " and " + OWNER + " = ?";
 
   /** Flowers go to the recipient, so for them the sender is not even read. */
   private static final String PACKAGE_VIEW = """
-      select o.ref, o.id, o.svc, o.store_id, o.title, s.data->>'addr' as store_address, o.status, o.pay, o.total - o.refunded as due, o.scheduled, o.placed_at,
+      select o.ref, o.id, o.svc, o.store_id, o.title, case when o.svc = 'market' then ms.address else s.data->>'addr' end as store_address, o.status, o.pay, o.total - o.refunded as due, o.scheduled, o.placed_at,
         l.items, l.check_id, o.empties, o.address, o.recipient_phone,
         case when o.svc = 'flowers' then o.recipient_name else u.display_name end as customer,
       """ + REASON + """
        as reason
-      from service_orders o join stores s on s.id = o.store_id join users u on u.id = o.user_id
+      from service_orders o\s""" + STORE + """
+       join users u on u.id = o.user_id
       cross join lateral (select coalesce(sum(l.qty), 0) as items, coalesce(bool_or(i.data->>'age' is not null), false) as check_id
         from service_order_lines l join items i on i.id = l.item_id where l.user_id = o.user_id and l.order_id = o.id and l.out_refund is null) l
       where\s""" + IN_FLOW;

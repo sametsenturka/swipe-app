@@ -46,6 +46,12 @@ public class Catalog {
         .orElseThrow(() -> ApiException.notFound("Store " + id));
   }
 
+  /** The name of someone who sells in the market. */
+  public String seller(String id) {
+    return db.sql("select name from market_sellers where id = ?").param(id).query(String.class).optional()
+        .orElseThrow(() -> ApiException.notFound("Seller " + id));
+  }
+
   public Item item(String id) {
     return db.sql("select id, store_id, name, price, seller, max_qty, sold_out, opts::text, data->>'carboy' is not null from items where id = ?").param(id)
         .query((rs, i) -> new Item(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBigDecimal(4), rs.getString(5),

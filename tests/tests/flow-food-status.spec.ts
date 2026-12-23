@@ -319,22 +319,19 @@ test("FS12 sample orders keep the timer, and nobody is called Emre", async ({ pa
   await expect(page.locator("#helpGo")).toBeVisible();
 });
 
-test("FS13 market still goes by the timer and is not asked about", async ({ page }) => {
-  await go(page, "product/m3");
-  await page.locator('[data-mv="m3"][data-g="Size"][data-v="M"]').click();
-  await page.locator('[data-mv="m3"][data-g="Colour"][data-v="Navy"]').click();
-  await page.locator("[data-madd]").click();
-  await go(page, "checkout/m-market");
-  const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/services/orders"));
-  await page.locator("#place").click();
-  expect((await sent).postDataJSON().address).toBeUndefined();
-  await expect(head(page)).toHaveText("Order confirmed");
-  await expect(page.locator("#cancelBtn")).toBeVisible();
+test("FS13 a ride still goes by the timer and is not asked about", async ({ page }) => {
   let asks = 0;
-  page.on("request", (r) => { if (/\/api\/services\/orders\//.test(r.url())) asks++; });
-  await expect(head(page)).toHaveText("Preparing", { timeout: 32_000 }); // 25 seconds a stage
-  await expect(page.locator("#cancelBtn")).toHaveCount(0);
+  page.on("request", (r) => { if (r.method() === "GET" && /\/api\/services\/orders/.test(r.url())) asks++; });
+  await go(page, "ride");
+  await page.locator('[data-rto="Work"]').click();
+  await page.locator("#rReq").click();
+  await expect(page.getByRole("heading", { name: "Finding your driver" })).toBeVisible();
+  const first = page.locator("h2.h[aria-live]");
+  await expect(first).not.toHaveText("Finding your driver", { timeout: 9_000 });
+  const coming = await first.textContent();
+  await expect(first).not.toHaveText(coming!, { timeout: 20_000 }); // 15 seconds a stage
   expect(asks).toBe(0);
+  expect((await state(page)).orders[0].srv).toBeUndefined();
 });
 
 const notes = async (page: Page, id: string) => (await state(page)).inbox.filter((n: any) => n.t === "Food: order rejected" && n.go === "track/" + id);

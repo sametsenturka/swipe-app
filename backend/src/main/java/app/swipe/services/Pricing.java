@@ -3,11 +3,15 @@ package app.swipe.services;
 import app.swipe.common.ApiException;
 import app.swipe.common.Money;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
@@ -44,14 +48,13 @@ public class Pricing {
       if (it.maxQty() != null && perItem.get(it.id()) > it.maxQty()) throw ApiException.invalid("cart", "Up to " + it.maxQty() + " per order");
       priced.add(new PricedLine(l, it, unitPrice(it, l.opts())));
     }
-    BigDecimal sub = priced.stream().map(PricedLine::total).reduce(BigDecimal.ZERO, BigDecimal::add);
+    BigDecimal sub = sum(priced);
     boolean plusFree = plus && cfg.plusFreeOver() != null && sub.compareTo(cfg.plusFreeOver()) >= 0;
     BigDecimal del = st.pickup() || plusFree ? BigDecimal.ZERO : st.fee();
     if (cfg.perSellerMin() != null && !plusFree) {
       Map<String, BigDecimal> bySeller = new HashMap<>();
       priced.forEach(p -> bySeller.merge(String.valueOf(p.item().seller()), p.total(), BigDecimal::add));
-      long under = bySeller.values().stream().filter(v -> v.compareTo(cfg.perSellerMin()) < 0).count();
-      del = cfg.perSellerFee().multiply(BigDecimal.valueOf(under));
+      del = bySeller.values().stream().map(v -> shipping(cfg, v)).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
     boolean belowMin = st.min() != null && sub.compareTo(st.min()) < 0;
     if (belowMin && cfg.smallOrder() == null) {
@@ -74,6 +77,61 @@ public class Pricing {
     BigDecimal deposit = deposit(bottles, empties);
     return new Quote(priced, sub, del, small, service, bag, t, promo, discount, deposit, Money.r2(total.add(deposit)));
   }
+
+  /** What one market seller sends: a quote of its own. The packages of a basket add up to its quote. */
+  public record Package(String seller, Quote quote) {}
+
+  /**
+   * One package per market seller, in the order of the basket. Each pays the shipping of its own seller; what was taken off is
+   * shared by the price of the items. Refuses to go on when the packages are not worth exactly what is paid.
+   */
+  static List<Package> packages(Catalog.Config cfg, Quote q) {
+    Map<String, List<PricedLine>> bySeller = new LinkedHashMap<>();
+    for (PricedLine l : q.lines()) {
+      if (l.item().seller() == null) throw new IllegalStateException("market item without a seller: " + l.item().id());
+      bySeller.computeIfAbsent(l.item().seller(), k -> new ArrayList<>()).add(l);
+    }
+    boolean free = q.delivery().signum() == 0;
+    List<BigDecimal> subs = bySeller.values().stream().map(Pricing::sum).toList();
+    // the code's half of a basket can end in half a kuruş; what counts is what the rounded total left out
+    BigDecimal code = q.promo().signum() == 0 ? BigDecimal.ZERO : q.sub().add(q.delivery()).add(q.fees()).add(q.tip()).add(q.deposit()).subtract(q.discount()).subtract(q.total());
+    List<BigDecimal> promo = share(code, subs), discount = share(Money.r2(q.discount()), subs);
+    List<Package> out = new ArrayList<>();
+    BigDecimal zero = BigDecimal.ZERO, all = zero;
+    int i = 0;
+    for (var e : bySeller.entrySet()) {
+      BigDecimal sub = subs.get(i), del = free ? zero : shipping(cfg, sub), total = Money.r2(sub.add(del).subtract(promo.get(i)).subtract(discount.get(i)));
+      out.add(new Package(e.getKey(), new Quote(e.getValue(), sub, del, zero, zero, zero, zero, promo.get(i), discount.get(i), zero, total)));
+      all = all.add(total);
+      i++;
+    }
+    if (all.compareTo(q.total()) != 0) throw new IllegalStateException("packages come to " + all + ", the basket to " + q.total());
+    return out;
+  }
+
+  /** Shares an amount by weight, to the kuruş: everyone gets their part rounded down, what is left goes to the largest remainders. */
+  static List<BigDecimal> share(BigDecimal amount, List<BigDecimal> weights) {
+    BigInteger kurus = amount.movePointRight(2).toBigIntegerExact(), all = BigInteger.ZERO;
+    List<BigInteger> w = weights.stream().map(x -> x.movePointRight(2).toBigIntegerExact()).toList();
+    for (BigInteger x : w) all = all.add(x);
+    if (all.signum() == 0) return weights.stream().map(x -> BigDecimal.ZERO).toList();
+    BigInteger[] part = new BigInteger[w.size()], rest = new BigInteger[w.size()];
+    BigInteger left = kurus;
+    for (int i = 0; i < part.length; i++) {
+      BigInteger[] d = kurus.multiply(w.get(i)).divideAndRemainder(all);
+      part[i] = d[0]; rest[i] = d[1]; left = left.subtract(d[0]);
+    }
+    IntStream.range(0, part.length).boxed().sorted((a, b) -> rest[b].compareTo(rest[a])).limit(left.intValueExact())
+        .forEach(i -> part[i] = part[i].add(BigInteger.ONE));
+    return Arrays.stream(part).map(x -> new BigDecimal(x, 2)).toList();
+  }
+
+  private static BigDecimal sum(List<PricedLine> lines) { return lines.stream().map(PricedLine::total).reduce(BigDecimal.ZERO, BigDecimal::add); }
+
+  private static BigDecimal shipping(Catalog.Config cfg, BigDecimal sub) { return sub.compareTo(cfg.perSellerMin()) < 0 ? cfg.perSellerFee() : BigDecimal.ZERO; }
+
+  /** What of a paid deposit still belongs to these bottles. Orders from before V8 paid none, so none can go back. */
+  static BigDecimal depositLeft(BigDecimal paid, int bottles, int empties) { return paid.min(deposit(bottles, empties)); }
 
   static BigDecimal deposit(int bottles, int empties) { return BOTTLE_DEPOSIT.multiply(BigDecimal.valueOf(Math.max(0, bottles - empties))); }
 

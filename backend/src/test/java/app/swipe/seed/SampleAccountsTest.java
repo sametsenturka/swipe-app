@@ -52,7 +52,7 @@ class SampleAccountsTest {
     assertEquals(0, count("select count(*) from positions where qty < 0"));
     assertEquals(0, count("select count(*) from ledger_entries where created_at > now() - interval '1 minute'"), "everything is dated back");
     assertEquals(0, count("select count(*) from service_orders where placed_at > now() - interval '1 minute'"));
-    assertEquals(0, count("select count(*) from service_orders where svc in ('food', 'express', 'water', 'flowers') and status = 'placed'"), "past orders do not wait at the sellers");
+    assertEquals(0, count("select count(*) from service_orders where svc in ('food', 'express', 'water', 'flowers', 'market') and status = 'placed'"), "past orders do not wait at the sellers");
     assertEquals(75, count("select count(*) from app_state"));
     assertEquals(0, count("select count(*) from app_state, jsonb_array_elements(doc->'orders') o where app = 'svc' and o->>'svc' = 'ride' and o->'extra'->>'km' is null"), "the trip page needs the distance");
     assertTrue(count("select count(*) from users where national_id_verified") > 15);

@@ -182,10 +182,10 @@ class FoodOrderFlowTest extends OrderFlowBase {
     Res r = call(customer, "POST", "/api/services/orders/" + order.get("id") + "/refund", Map.of("kind", "missing", "lines", List.of("a")));
     assertEquals(450, r.body().path("refunded").asDouble(), 0.001);
     assertEquals(START - TOTAL + 450, balance(), 0.001);
-    // market has no real status, so help stays open to it
+    // market has a real status too, so it waits for the delivery as well
     var market = basket("market", "M-000021");
     place(market);
-    assertEquals(200, call(customer, "POST", "/api/services/orders/M-000021/refund", Map.of("kind", "missing", "lines", List.of("a"))).status());
+    noRefundYet(market);
   }
 
   void noRefundYet(Map<String, Object> order) throws Exception {
@@ -319,11 +319,13 @@ class FoodOrderFlowTest extends OrderFlowBase {
     refused(409, call(customer, "POST", "/api/services/orders/" + later.get("id") + "/cancel", null));
   }
 
+  /** Only the owner of the market seller moves the order on, not the owner of the market; no time limit any more. */
   @Test
-  void marketStaysAsItWas() throws Exception {
-    var row = db.sql("select i.id, i.store_id from items i join stores s on s.id = i.store_id where s.svc = 'market' and not i.sold_out and s.closed is null order by i.price desc limit 1")
-        .query((rs, i) -> new String[] {rs.getString(1), rs.getString(2)}).single();
-    own(row[1], seller);
+  void marketHasTheSameFlow() throws Exception {
+    var row = db.sql("select i.id, i.store_id, i.seller from items i join stores s on s.id = i.store_id where s.svc = 'market' and not i.sold_out and s.closed is null order by i.price desc limit 1")
+        .query((rs, i) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3)}).single();
+    own(row[1], otherSeller);
+    db.sql("update market_sellers set owner_id = ? where id = ?").params(seller.id(), row[2]).update();
     List<String> ids = new ArrayList<>();
     for (String id : List.of("M-000001", "M-000002")) {
       Res r = call(customer, "POST", "/api/services/orders", Map.of("id", id, "store", row[1], "mode", "delivery", "tip", 0, "pay", "card",
@@ -331,46 +333,39 @@ class FoodOrderFlowTest extends OrderFlowBase {
       assertEquals(200, r.status(), r.body().toString());
       ids.add(r.body().path("ref").asString());
     }
-    refused(404, sell(seller, ids.get(0), "accept"));
-    assertEquals(null, find(call(seller, "GET", "/api/seller/orders", null).body(), ids.get(0)));
-    assertEquals(List.of(), history(ids.get(0)));
+    refused(404, sell(otherSeller, ids.get(0), "accept"));
+    assertEquals(null, find(call(otherSeller, "GET", "/api/seller/orders", null).body(), ids.get(0)));
+    assertEquals(List.of("customer placed"), history(ids.get(0)));
     assertEquals(200, call(customer, "POST", "/api/services/orders/M-000001/cancel", null).status());
-    db.sql("update service_orders set placed_at = now() - interval '1 minute' where ref = ?::uuid").param(ids.get(1)).update();
-    refused(409, call(customer, "POST", "/api/services/orders/M-000002/cancel", null)); // still timed
-    org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
-        () -> db.sql("update service_orders set status = 'accepted' where ref = ?::uuid").param(ids.get(1)).update());
+    refused(409, sell(seller, ids.get(0), "accept"));
+    ok("accepted", sell(seller, ids.get(1), "accept"));
+    refused(409, call(customer, "POST", "/api/services/orders/M-000002/cancel", null));
+    assertEquals(List.of("customer placed", "seller accepted"), history(ids.get(1)));
+    db.sql("update stores set owner_id = null where id = ?").param(row[1]).update();
   }
 
-  // ── the timed rules of market and rides ──
+  // ── time: not for market any more, still for rides ──
 
   @Test
-  void marketCancelsOnlyInTheFirstStage() throws Exception {
-    for (var e : Map.of("market", "M").entrySet()) {
-      String svc = e.getKey(), early = e.getValue() + "-000001", late = e.getValue() + "-000002", planned = e.getValue() + "-000003";
-      long stage = db.sql("select stage_ms from service_configs where svc = ?").param(svc).query(Long.class).single();
-      double before = balance();
+  void marketCancelsOnlyWhilePlacedHoweverLate() throws Exception {
+    var seller2 = db.sql("select i.seller from items i where i.id = ?").param(((Map<?, ?>) ((List<?>) basket("market", "M-000001").get("lines")).get(0)).get("item")).query(String.class).single();
+    db.sql("update market_sellers set owner_id = ? where id = ?").params(seller.id(), seller2).update();
+    long stage = db.sql("select stage_ms from service_configs where svc = 'market'").query(Long.class).single();
+    double before = balance();
 
-      place(basket(svc, early));
-      assertTrue(balance() < before, svc);
-      age(early, stage - 5000);
-      assertEquals(200, cancel(early).status(), svc);
-      assertEquals(before, balance(), 0.001, svc);
+    place(basket("market", "M-000001"));
+    assertTrue(balance() < before);
+    age("M-000001", 10 * stage);
+    assertEquals(200, cancel("M-000001").status());
+    assertEquals(before, balance(), 0.001);
 
-      place(basket(svc, late));
-      double paid = balance();
-      age(late, stage + 1000);
-      Res no = cancel(late);
-      assertEquals(409, no.status(), svc);
-      assertEquals("not_cancellable", no.body().path("code").asString(), svc);
-      assertEquals(paid, balance(), 0.001, svc);
-
-      var later = basket(svc, planned);
-      later.put("sched", "1-19");
-      place(later);
-      age(planned, stage + 1000);
-      assertEquals(200, cancel(planned).status(), svc + ": a planned order has no time limit");
-      assertEquals(paid, balance(), 0.001, svc);
-    }
+    String ref = place(basket("market", "M-000002"));
+    double paid = balance();
+    ok("accepted", sell(seller, ref, "accept")); // at once, but the seller has started
+    Res no = cancel("M-000002");
+    assertEquals(409, no.status());
+    assertEquals("not_cancellable", no.body().path("code").asString());
+    assertEquals(paid, balance(), 0.001);
   }
 
   @Test

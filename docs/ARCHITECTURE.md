@@ -7,7 +7,7 @@
 | Backend | Spring Boot 4.2, Java 21, Spring MVC | Asked for by the team. |
 | Data access | Spring `JdbcClient` and plain SQL | The schema is the product here (ledger, orders); SQL keeps every lock and constraint visible. |
 | Database | Postgres 17 on Neon, project `carsi-marketplace`, database `swipe` | Existing Neon project; a separate database so the marketplace demo is untouched. |
-| Migrations | Flyway (`backend/src/main/resources/db/migration`) | V1 schema, V2 services catalogue, V3 instruments, V4 username, V5 hardening (swipe+, token revocation, option holdings, idempotency), V6 store offers, V7 food order flow (roles, store owners, couriers, order events). Runs on start. |
+| Migrations | Flyway (`backend/src/main/resources/db/migration`) | V1 schema, V2 services catalogue, V3 instruments, V4 username, V5 hardening (swipe+, token revocation, option holdings, idempotency), V6 store offers, V7 food order flow (roles, store owners, couriers, order events), V8 the same for express, water and flowers, V9 for market (sellers, packages). Runs on start. |
 | Auth | Stateless JWT (HS256) via Spring Security resource server; BCrypt passwords | Email and password; an account is required. Guest accounts exist only with `GUESTS=true` (dev and test profiles). Signing out revokes the account's tokens. |
 | Web client | The approved prototypes, served by Spring Boot, with `api.js` in front | They pass the flow tests and the design-system standards. `mobile/` is an Expo app that shows the same site. |
 | API docs | springdoc, `/api/docs` | |
@@ -36,8 +36,8 @@ Each app keeps one JSON document per user (`app_state`): addresses, baskets, wat
 | Action | Endpoint | Server checks |
 | --- | --- | --- |
 | Place a services order | `POST /api/services/orders` | Items belong to the store and are in stock, option names and limits, per-item maximum, price from the catalogue, delivery, per-seller shipping, small-order, service and bag fees, tip from the allowed list, SWIPE50 once per service, store offers, total matches, pay at door only where allowed, balance |
-| Cancel | `POST /api/services/orders/{id}/cancel` | Food: only while `placed`. Other services: only before the store starts (first stage) or when scheduled; rides: free in the first 2 minutes, then ₺40 |
-| Help refund | `POST /api/services/orders/{id}/refund` | Only items in the order, each once, never more than paid; food, express, water and flowers only once `delivered` |
+| Cancel | `POST /api/services/orders/{id}/cancel` | Only while `placed`; rides: free in the first 2 minutes, then ₺40 |
+| Help refund | `POST /api/services/orders/{id}/refund` | Only items in the order, each once, less their share of the store offer or SWIPE50, never more than paid; only once `delivered`. A missing 19 L bottle also brings back the deposit paid for it |
 | Ride | `POST /api/services/rides`, `/rides/{id}/change` | Fare recomputed (distance, time, stops, type, surge), cash only for taxis, tip once |
 | Transfer | `POST /api/finance/transfers` | Amount, IBAN mod-97, ₺100,000 FAST limit, balance |
 | Bills, top-ups, QR, card top-up | `/api/finance/bills/{id}/pay`, `/topups`, `/qr`, `/add-money` | Bill amount from the database, pays once; top-up amounts and number format; QR ≤ ₺5,000; card top-ups ≤ ₺50,000 a day |
@@ -50,13 +50,13 @@ Each app keeps one JSON document per user (`app_state`): addresses, baskets, wat
 | Options | `/api/invest/options` | Server price, holdings for closing and covered calls, cash |
 | Futures, IPO | `/api/invest/cash` | Kind, size, cash available. Contract pricing is still simulated in the page. |
 
-## Order flow of food, express, water and flowers
+## Order flow of food, express, water, flowers and market
 
-`placed` → `accepted` → `ready` → `picked_up` → `delivered`. The store can end it with `rejected` (from `placed` or `accepted`), the customer with `cancelled` (from `placed`). The courier can end it with `undelivered` (from `picked_up`). A pickup order (food only) goes from `ready` straight to `delivered`. Market and rides only have `placed` and `cancelled`, timed in the page; a database constraint keeps it so. The code is one flow for all four: `StoreOrders` moves orders on, `ServiceOrders` places, cancels and refunds.
+`placed` → `accepted` → `ready` → `picked_up` → `delivered`. The store can end it with `rejected` (from `placed` or `accepted`), the customer with `cancelled` (from `placed`). The courier can end it with `undelivered` (from `picked_up`). A pickup order (food only) goes from `ready` straight to `delivered`. Rides only have `placed` and `cancelled`, timed in the page; a database constraint keeps it so. The code is one flow for all five: `StoreOrders` moves orders on, `ServiceOrders` places, cancels and refunds.
 
 | Who | Endpoint | Does |
 | --- | --- | --- |
-| Seller | `GET /api/seller/orders?status=` | Orders of the stores they own, open ones first, at most 200 |
+| Seller | `GET /api/seller/orders?status=` | Orders of the stores and market sellers they own, open ones first, at most 200 |
 | Seller | `POST /api/seller/orders/{ref}/accept`, `/ready` | Next step |
 | Seller | `POST /api/seller/orders/{ref}/reject` `{reason}` | Refunds a balance payment in the same transaction; a SWIPE50 code can be used again |
 | Seller | `POST /api/seller/orders/{ref}/out-of-stock` `{line}` | Only while `accepted`. Takes one line out and pays it back once, less its share of the discount; at the door that much less is collected. The last item can not go (409 `last_item`): reject instead |
@@ -68,7 +68,7 @@ Each app keeps one JSON document per user (`app_state`): addresses, baskets, wat
 | Courier | `POST /api/courier/orders/{ref}/undelivered` `{reason}` | `nobody_home`, `no_id` or `wrong_address`. Pays back what is left of a balance payment, nothing is collected at the door. A SWIPE50 code stays used and help stays closed |
 | Customer | `POST /api/services/orders/{id}/address` `{address}` | Flowers only, until the courier has picked them up |
 
-`ref` is a uuid, because the order number is only unique per customer. The role is read from `users.role` on every request: the wrong role gets 403, someone else's order 404, the wrong status 409. Registering always makes a `customer`; roles and `stores.owner_id` are set in the database. Every change locks the order row and adds a row to `order_events`.
+`ref` is a uuid, because the order number is only unique per customer. The role is read from `users.role` on every request: the wrong role gets 403, someone else's order 404, the wrong status 409. Registering always makes a `customer`; roles, `stores.owner_id` and `market_sellers.owner_id` are set in the database. Every change locks the order row and adds a row to `order_events`.
 
 `total` is what was paid at first and never changes; everything given back before the end adds up in `refunded`. Reject, cancel and undelivered pay back `total - refunded`, and that is also what is collected at the door.
 
@@ -76,11 +76,27 @@ Each app keeps one JSON document per user (`app_state`): addresses, baskets, wat
 - **Water.** `deposit` = (19 L bottles − empties given back) × ₺150, never below 0, worked out by the server and part of `total`; offers, SWIPE50 and the minimum do not look at it. More empties than bottles is refused. When bottles are out of stock it is worked out again and the difference paid back. The courier sees how many empties to take. Delivery times are 10–12, 12–15, 15–18 and 18–21; flowers 10–14, 14–18 and 18–21 (`ORDERS.HOURS` in `web/js/orders.js`).
 - **Flowers.** The courier gets the recipient's name, phone and address, only for a package they took and until it is over. The seller gets the card message, not the recipient. For an anonymous order no answer to a seller or courier has the sender's name (`customer` is null, `anonymous` true).
 
-V7 marks food orders from before this flow as `delivered`, except those planned for a later time and placed in the last 2 days: they stay `placed`. V8 does the same for express, water and flowers (flowers: 3 days), and fills recipient, address and card message of the flower orders still open from `extra`. An open express or water order from before has no address; the panel says so.
+- **Market.** One store (`m-market`) with many sellers (`market_sellers`; `items.seller`). See below.
 
-To try it locally, start with `SPRING_PROFILES_ACTIVE=dev`: `DevPeople` makes `seller@example.com` (Burger Yard, Ocakbaşı Kadıköy, swipe express, the water dealers, Atelier Flora), `courier1@example.com` and `courier2@example.com`; the password is in that class. On every start, stores of that list without an owner go to that seller, also when the account was there before. It does nothing unless the database is on this machine.
+What help and out of stock pay back for an item is its price less its share of the store offer or SWIPE50. A bottle deposit only goes back as far as it was paid and not returned yet: orders from before V8 have `deposit` 0, so none of it goes back. Only a `missing` bottle brings its deposit back; a damaged or wrong one is still with the customer.
 
-The customer reads it from `GET /api/services/orders` (all) and `GET /api/services/orders/{id}` (one), which for these four also give `reason` (why it was rejected, or the code of why it was not delivered), `courier` (first name only), `deliveredAt`, `refunded`, `out` (items taken out, with the money), `empties` and, for flowers, `address`. The web app keeps that answer with the order as `srv`, and Activity, the tracking page and both home pages show it (`orders.js` in `services-src`, `swipe-home.html`; what they and the panels must say the same is in `web/js/orders.js`). It asks every 4 seconds on the tracking page and every 15 on the others while such an order is open: one request at a time, not while hidden, and it saves and repaints only when something changed. Orders the server does not know (`?demo=full`), market and rides are still timed in the page. `reason` and `courier` are written by other people, so they always go through `esc()`. The first time either page hears of a rejected or undelivered order it adds one note to the inbox (id `rej-<order>` or `und-<order>`, so it can not repeat) and the home cards show it for two minutes.
+### Market: one basket, a package per seller
+
+`POST /api/services/orders` divides the basket. Every seller gets an order of its own (`seller_id`, `title` is the seller's name), so accept, reject, out of stock, courier, cancel and help work per package with the code above. The packages share `group_id`, and the answer lists them in `packages`.
+
+- **One transaction, one payment.** The ledger has one entry for all of it (`ref_type` `service_order_group`, `ref_id` the group). What goes back is written per package, with its order number. Without enough balance there is no package at all.
+- **Shipping** is per package: ₺49.99 below ₺500 from that seller, free with swipe+. It is not worked out again when an item is taken out later.
+- **SWIPE50** is shared by the price of the items: each part is rounded down to the kuruş and what is left goes to the largest remainders. If the packages do not add up to exactly what is paid, nothing is placed. The code is free again only when every package that had a part of it was rejected.
+- **Numbers.** The first package has the number the page sent, the others a random free one. A suffix would show a seller that there are other packages. `group_id` is in the customer's answers only.
+- **Who.** `market_sellers.owner_id` decides; owning the store `m-market` gives no access to packages. The courier collects at `market_sellers.address`.
+
+Placing an order, for every service but rides, first locks the customer's row with `for no key update`: the order number and SWIPE50 are checked without another basket in between. It is not `for update`, because that would also hold up every insert that points at the customer (order events, idempotency keys). Placing locks the customer, then the account; the other steps lock an order, then the account, so they can not wait for each other in a circle.
+
+V7 marks food orders from before this flow as `delivered`, except those planned for a later time and placed in the last 2 days: they stay `placed`. V8 does the same for express, water and flowers (flowers: 3 days), and fills recipient, address and card message of the flower orders still open from `extra`. An open express or water order from before has no address; the panel says so. V9 marks every `placed` market order as `delivered`, as market has no delivery times. Those keep no seller, because one could hold items of several, and are in no seller's list.
+
+To try it locally, start with `SPRING_PROFILES_ACTIVE=dev`: `DevPeople` makes `seller@example.com` (Burger Yard, Ocakbaşı Kadıköy, swipe express, the water dealers, Atelier Flora, and in the market Northwind Audio and Kadıköy Textile), `seller2@example.com` (Evim Home, Peak Sports, Kitapçı), `courier1@example.com` and `courier2@example.com`; the password is in that class. On every start, stores and market sellers of that list without an owner go to that person, also when the account was there before. It does nothing unless the database is on this machine.
+
+The customer reads it from `GET /api/services/orders` (all) and `GET /api/services/orders/{id}` (one), which for these five also give `reason` (why it was rejected, or the code of why it was not delivered), `courier` (first name only), `deliveredAt`, `refunded`, `out` (items taken out, with the money), `empties`, for flowers `address` and for market `group` and `seller`. The web app keeps that answer with the order as `srv`, and Activity, the tracking page and both home pages show it (`orders.js` in `services-src`, `swipe-home.html`; what they and the panels must say the same is in `web/js/orders.js`). It asks every 4 seconds on the tracking page and every 15 on the others while such an order is open: one request at a time, not while hidden, and it saves and repaints only when something changed. Orders the server does not know (`?demo=full`) and rides are still timed in the page. Each market package is an order of its own there too; its page lists the others of the basket and follows them as well. `reason` and `courier` are written by other people, so they always go through `esc()`. The first time either page hears of a rejected or undelivered order it adds one note to the inbox (id `rej-<order>` or `und-<order>`, so it can not repeat; for market it names the seller and says what happens to the other packages) and the home cards show it for two minutes.
 
 `frontend/build.sh` cuts the SwipeFinance kit out of `core.js` by line number (1–39 and 96–158): do not add or remove lines before line 158 there.
 
@@ -117,25 +133,40 @@ update stores set owner_id = (select id from users where email = 'person@example
  where (id in ('x-swipe', 'c-flora') or id like 'w-%') and owner_id is null;
 commit;
 
+-- the market's sellers. Each may have its own owner; run it once per person with their ids (2 ids here, so 2 rows).
+-- nw Northwind Audio, ka Kadıköy Textile, ev Evim Home, sp Peak Sports, bk Kitapçı
+begin;
+update users set role = 'seller' where email = 'person@example.com' and not guest;
+update market_sellers set owner_id = (select id from users where email = 'person@example.com' and role = 'seller')
+ where id in ('nw', 'ka') and owner_id is null;
+commit;
+
+-- the address the courier collects at; V9 filled in example addresses
+update market_sellers set address = 'Street 1, District' where id = 'nw';
+
 -- a courier
 update users set role = 'courier' where email = 'person@example.com' and not guest;
 
 -- check: every store with this flow and its owner (no email: nobody can accept its orders), and everyone with a role
 select s.svc, s.id, s.name, u.email, u.role from stores s left join users u on u.id = s.owner_id where s.svc in ('food', 'express', 'water', 'flowers') order by u.email is not null, s.svc, s.id;
+select m.id, m.name, m.address, u.email, u.role from market_sellers m left join users u on u.id = m.owner_id order by u.email is not null, m.id;
+-- market packages waiting at a seller without an owner
+select o.id, o.title, o.placed_at from service_orders o left join market_sellers m on m.id = o.seller_id where o.svc = 'market' and o.status = 'placed' and m.owner_id is null;
 select email, display_name, role from users where role <> 'customer' order by role, email;
 
 -- take it back
 begin;
 update stores set owner_id = null where owner_id = (select id from users where email = 'person@example.com');
+update market_sellers set owner_id = null where owner_id = (select id from users where email = 'person@example.com');
 update users set role = 'customer' where email = 'person@example.com';
 commit;
 ```
 
-An account has one role, a store one owner; a seller may own several stores. The role counts from the next request, without signing in again. Orders of a store without an owner stay `placed`, because nobody can accept them, and the customer can only cancel. Before V8 reaches the live site, decide who owns `x-swipe`, `w-erikli`, `w-hayat`, `w-sirma` and `c-flora`, and run this right after the release. Before taking a courier's role back, let them deliver or give back their packages.
+An account has one role, a store or market seller one owner; a person may own several. The role counts from the next request, without signing in again. Orders of a store without an owner stay `placed`, because nobody can accept them, and the customer can only cancel. Before V8 reaches the live site, decide who owns `x-swipe`, `w-erikli`, `w-hayat`, `w-sirma` and `c-flora`, and run this right after the release. Before V9 reaches it, do the same for the five market sellers and check their addresses. Before taking a courier's role back, let them deliver or give back their packages.
 
 ## Data model
 
-`users` · `app_state` · `accounts` (MAIN, INVEST, VAULT per currency) · `ledger_entries` (amount and balance after, every movement) · `service_configs`, `stores`, `items` · `service_orders`, `service_order_lines`, `order_events` · `bills` · `transfers` · `fx_trades` · `instruments` · `invest_orders` · `positions`.
+`users` · `app_state` · `accounts` (MAIN, INVEST, VAULT per currency) · `ledger_entries` (amount and balance after, every movement) · `service_configs`, `stores`, `market_sellers`, `items` · `service_orders`, `service_order_lines`, `order_events` · `bills` · `transfers` · `fx_trades` · `instruments` · `invest_orders` · `positions`.
 
 ## Still sample or simulated
 
@@ -148,4 +179,4 @@ An account has one role, a store one owner; a seller may own several stores. The
 ## Next
 
 1. Native screens in the Expo app against the same API.
-2. A screen to give roles and stores; real statuses for market; push notifications.
+2. A screen to give roles and stores; push notifications.

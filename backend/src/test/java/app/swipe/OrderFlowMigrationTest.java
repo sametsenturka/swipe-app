@@ -124,4 +124,32 @@ class OrderFlowMigrationTest {
       db.sql("drop schema if exists v7_check cascade").update();
     }
   }
+
+  @Test
+  void v9ClosesOldMarketOrders() {
+    to("8").clean();
+    try {
+      to("8").migrate();
+      UUID user = UUID.randomUUID();
+      db.sql("insert into v7_check.users (id) values (?)").param(user).update();
+      order(user, "M-1", "market", "placed", null, 0);
+      order(user, "M-2", "market", "placed", "1-12", 1); // market has no delivery times, so there is no exception
+      order(user, "M-3", "market", "cancelled", null, 1);
+      order(user, "R-1", "ride", "placed", "1-19", 30);
+      order(user, "X-1", "express", "placed", null, 0);
+      to("9").migrate();
+      assertEquals("delivered", status("M-1"));
+      assertEquals("delivered", status("M-2"));
+      assertEquals("cancelled", status("M-3"));
+      for (String id : new String[] {"R-1", "X-1"}) assertEquals("placed", status(id));
+      assertEquals(2, db.sql("select count(*) from v7_check.order_events where to_status = 'delivered' and actor_role = 'system'").query(Long.class).single());
+      for (String c : new String[] {"seller_id", "group_id"}) assertEquals(null, text(c, "M-1"));
+      assertEquals(5, db.sql("select count(*) from v7_check.market_sellers where owner_id is null and address <> ''").query(Long.class).single());
+      assertEquals(0, db.sql("select count(*) from v7_check.items i join v7_check.stores s on s.id = i.store_id where s.svc = 'market' and i.seller is null").query(Long.class).single());
+      org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+          () -> db.sql("update v7_check.service_orders set status = 'accepted' where id = 'R-1'").update());
+    } finally {
+      db.sql("drop schema if exists v7_check cascade").update();
+    }
+  }
 }

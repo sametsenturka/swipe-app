@@ -15,16 +15,17 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * A seller and two couriers to try the order flow with on your own machine. Two locks keep them off the live
+ * Two sellers and two couriers to try the order flow with on your own machine. Two locks keep them off the live
  * site, as the password is in this file: the class only exists in the "dev" profile, and it does nothing unless the
  * database is on this machine. An email that is already in use is left as it is;
- * stores without an owner go to the local seller on every start, also when the account was there before.
+ * stores without an owner go to the first local seller on every start, also when the account was there before. The market's
+ * sellers are divided over the two, so a basket can become packages of different people.
  */
 @Component
 @Profile("dev & !seed")
 public class DevPeople implements ApplicationRunner {
   static final String PASSWORD = "swipe-local-dev";
-  private static final String[][] PEOPLE = {{"seller@example.com", "Dev Seller", "seller"},
+  private static final String[][] PEOPLE = {{"seller@example.com", "Dev Seller", "seller"}, {"seller2@example.com", "Dev Seller 2", "seller"},
       {"courier1@example.com", "Dev Courier 1", "courier"}, {"courier2@example.com", "Dev Courier 2", "courier"}};
   private static final Pattern LOCAL = Pattern.compile("jdbc:postgresql://(localhost|127\\.0\\.0\\.1|\\[::1])(:\\d+)?/[^?]*(\\?.*)?");
 
@@ -67,6 +68,10 @@ public class DevPeople implements ApplicationRunner {
       db.sql("""
           update stores set owner_id = (select id from users where email = ? and role = 'seller')
           where owner_id is null and (id in ('b-burger', 'b-doner', 'x-swipe', 'c-flora') or id like 'w-%')""").param(PEOPLE[0][0]).update();
+      for (int i = 0; i < 2; i++) {
+        db.sql("update market_sellers set owner_id = (select id from users where email = ? and role = 'seller') where owner_id is null and (id in ('nw', 'ka')) = ?")
+            .params(PEOPLE[i][0], i == 0).update();
+      }
       return made;
     });
   }
