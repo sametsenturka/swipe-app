@@ -158,10 +158,11 @@ async function deliverFood(page: Page, id: string) {
   const api = new globalThis.URL(URL).origin + "/api/";
   const token = async (email: string) => (await (await page.request.post(api + "auth/login", { data: { email, password: "swipe-local-dev" } })).json()).token as string;
   const mine = await page.evaluate(() => localStorage.getItem("swipe.auth"));
-  const ref = (await (await page.request.get(api + "services/orders/" + id, { headers: { Authorization: "Bearer " + mine } })).json()).ref;
+  const { ref, code } = await (await page.request.get(api + "services/orders/" + id, { headers: { Authorization: "Bearer " + mine } })).json();
   const seller = await token("seller@example.com"), courier = await token("courier1@example.com");
   for (const [t, step] of [[seller, "seller/orders/" + ref + "/accept"], [seller, "seller/orders/" + ref + "/ready"], [courier, "courier/orders/" + ref + "/claim"], [courier, "courier/orders/" + ref + "/pick-up"], [courier, "courier/orders/" + ref + "/deliver"]])
-    expect((await page.request.post(api + step, { headers: { Authorization: "Bearer " + t } })).ok(), step).toBeTruthy();
+    expect((await page.request.post(api + step, { headers: { Authorization: "Bearer " + t },
+      data: step.endsWith("/accept") ? { prepMinutes: 15 } : step.endsWith("/deliver") ? { code, idChecked: true } : undefined })).ok(), step).toBeTruthy(); // [T2] [D1]
 }
 
 test("SV12 help: a missing item is refunded to the balance at once", async ({ page }) => {

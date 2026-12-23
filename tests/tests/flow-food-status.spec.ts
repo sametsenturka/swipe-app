@@ -24,8 +24,10 @@ async function as(page: Page, who: "seller" | "courier1", path: string, data?: o
   const r = await page.request.post(ORIGIN + path, { data, headers: { Authorization: "Bearer " + tokens[who] } });
   expect(r.ok(), path + " " + (await r.text())).toBeTruthy();
 }
-const sell = (page: Page, ref: string, step: string, data?: object) => as(page, "seller", `/api/seller/orders/${ref}/${step}`, data);
-const carry = (page: Page, ref: string, step: string) => as(page, "courier1", `/api/courier/orders/${ref}/${step}`);
+/** [D1] The customer's 4-digit code of each order, read with the customer's own session, for the courier's last step. */
+const codes: Record<string, string> = {};
+const sell = (page: Page, ref: string, step: string, data?: object) => as(page, "seller", `/api/seller/orders/${ref}/${step}`, data ?? (step === "accept" ? { prepMinutes: 15 } : undefined));
+const carry = (page: Page, ref: string, step: string) => as(page, "courier1", `/api/courier/orders/${ref}/${step}`, step === "deliver" ? { code: codes[ref], idChecked: true } : undefined);
 
 type Opts = { pickup?: boolean; later?: string; pay?: string; promo?: boolean };
 /** Two lahmacun from Ocakbaşı Kadıköy; ends on the tracking page. */
@@ -43,10 +45,12 @@ async function order(page: Page, o: Opts = {}) {
   const body = (await sent).postDataJSON();
   await expect(page.locator("#h1")).toHaveText("Your order");
   const id = (await state(page)).orders[0].id as string;
-  const ref = await page.evaluate(async (id) => {
+  const { ref, code } = await page.evaluate(async (id) => {
     const r = await fetch("/api/services/orders/" + id, { headers: { Authorization: "Bearer " + JSON.parse(JSON.stringify(localStorage.getItem("swipe.auth"))) } });
-    return (await r.json()).ref as string;
+    const j = await r.json();
+    return { ref: j.ref as string, code: j.code as string };
   }, id);
+  codes[ref] = code;
   return { id, ref, body };
 }
 const head = (page: Page) => page.locator("#tHead");

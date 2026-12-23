@@ -25,11 +25,26 @@ const open = async (ctx: BrowserContext, who: Who) => { const p = await ctx.newP
 const tab = (page: Page, t: string) => page.locator(`[data-tab="${t}"]`).click();
 const card = (page: Page, ref: string) => page.locator(`[data-order="${ref}"]`);
 const step = (page: Page, ref: string, s: string) => card(page, ref).locator(`[data-step="${s}"]`);
+/** [T2] Accepting asks how long it takes. */
+async function accept(page: Page, ref: string, min = 15) {
+  await step(page, ref, "accept").click();
+  await page.locator(`#sheet [data-min="${min}"]`).click();
+  await page.locator("#accGo").click();
+}
+/** [D1] The last step needs the customer's code. */
+async function handOver(page: Page, ref: string) {
+  await page.locator("#code").fill(codes[ref]);
+  await page.locator("#delGo").click();
+}
+/** [D1] The customer's 4-digit code of each order, read with the customer's own session, for the courier's last step. */
+const codes: Record<string, string> = {};
 
 const tokens: Record<string, string> = {};
 /** Moves an order on through the API, where the test is not about that button. */
 async function api(page: Page, who: Who, ref: string, s: string, data?: object) {
   if (!tokens[who]) tokens[who] = (await (await page.request.post(ORIGIN + "/api/auth/login", { data: { email: who + "@example.com", password: PASSWORD } })).json()).token;
+  if (!data && s === "accept") data = { prepMinutes: 15 };
+  if (!data && s === "deliver") data = { code: codes[ref], idChecked: true };
   const r = await page.request.post(`${ORIGIN}/api/${panelOf(who)}/orders/${ref}/${s}`, { data, headers: { Authorization: "Bearer " + tokens[who] } });
   expect(r.ok(), s + " " + (await r.text())).toBeTruthy();
 }
@@ -46,6 +61,7 @@ async function place(page: Page, o: Opts = {}) {
     address: o.pickup ? undefined : o.address ?? "Moda Caddesi 5, Kadıköy", lines: [{ k: "a", item: "f1", q: 2, opts: { Side: "Fries", Extras: ["Extra patty", "Jalapeños"] }, note: o.note ?? "no onions" }] } });
   expect(r.ok(), await r.text()).toBeTruthy();
   const j = await r.json();
+  codes[j.ref] = (await (await page.request.get(ORIGIN + "/api/services/orders/" + id, { headers })).json()).code;
   return { id, ref: j.ref as string, total: j.total as number, cancel: () => page.request.post(`${ORIGIN}/api/services/orders/${id}/cancel`, { headers }) };
 }
 const lira = (n: number) => "₺" + n.toLocaleString("en-US", { minimumFractionDigits: 2 });
@@ -67,14 +83,15 @@ test("PN1 one browser, three sessions: a delivery from basket to door", async ({
   await expect(page.locator("#h1")).toHaveText("Your order");
   const own = await page.evaluate(() => localStorage.getItem("swipe.auth"));
   const id = await page.evaluate(() => JSON.parse(localStorage.getItem("swipe.svc")!).orders[0].id);
-  const ref = await page.evaluate(async (id) => (await (await fetch("/api/services/orders/" + id, { headers: { Authorization: "Bearer " + localStorage.getItem("swipe.auth") } })).json()).ref, id);
+  const { ref, code } = await page.evaluate(async (id) => (await (await fetch("/api/services/orders/" + id, { headers: { Authorization: "Bearer " + localStorage.getItem("swipe.auth") } })).json()), id);
+  codes[ref] = code;
 
   const seller = await open(context, "seller"), courier = await open(context, "courier1");
   const c = card(seller, ref);
   for (const t of [id, "Smash burger", "Side: Fries", "no onions please", "Pays at the door", "Delivery", "Burger Yard"]) await expect(c).toContainText(t);
   await expect(c.locator("[data-since]")).toHaveText(/Just now|1 min ago/);
   await expect(c.locator(".kv")).toContainText(/Total₺\d+\.\d\d/);
-  await step(seller, ref, "accept").click();
+  await accept(seller, ref);
   await expect(card(seller, ref)).toHaveCount(0);
   await tab(seller, "preparing");
   await expect(page.locator("#tHead")).toHaveText("Preparing", soon);
@@ -102,7 +119,7 @@ test("PN1 one browser, three sessions: a delivery from basket to door", async ({
   await expect(card(courier, ref)).toContainText("On the way");
   await courier.waitForTimeout(700);
   await step(courier, ref, "deliver").click();
-  await courier.locator("#yes").click();
+  await handOver(courier, ref);
   await expect(page.locator("#tHead")).toHaveText("Delivered", soon);
   await tab(courier, "history");
   await expect(card(courier, ref)).toBeVisible();
@@ -150,7 +167,7 @@ test("PN3 pickup: no courier, handing over asks once more", async ({ context, pa
   const seller = await open(context, "seller");
   await expect(card(seller, o.ref)).toContainText("Pickup");
   await expect(card(seller, o.ref)).toContainText("For tomorrow 20:00–21:00");
-  await step(seller, o.ref, "accept").click();
+  await accept(seller, o.ref);
   await expect(card(seller, o.ref)).toHaveCount(0);
   await api(page, "seller", o.ref, "ready");
   await tab(seller, "ready");
@@ -214,7 +231,7 @@ test("PN5 wrong role: a clear message, nothing kept, the customer stays signed i
   await expect(page.locator("#passwordErr")).toHaveText("Email or password is wrong.");
   // a session whose role was taken away
   await signIn(page, "seller");
-  await page.route("**/api/seller/orders", (r) => r.fulfill({ status: 403, json: { code: "wrong_role", detail: "x" } }));
+  await page.route((u) => u.pathname === "/api/seller/orders", (r) => r.fulfill({ status: 403, json: { code: "wrong_role", detail: "x" } }));
   await expect(page.locator("#notice")).toContainText("not a seller account", soon);
   expect(await page.evaluate(() => localStorage.getItem("swipe.seller.auth"))).toBeNull();
 });
@@ -225,7 +242,9 @@ test("PN6 a double tap counts once, also for the card that moves up", async ({ c
   await expect(card(seller, b.ref)).toBeVisible();
   const posts: string[] = [];
   seller.on("request", (r) => { if (r.method() === "POST") posts.push(r.url().split("/orders/")[1]); });
-  await step(seller, a.ref, "accept").dblclick({ delay: 20 });
+  await step(seller, a.ref, "accept").dblclick({ delay: 20 }); // opens the sheet once
+  await seller.locator('#sheet [data-min="15"]').click();
+  await seller.locator("#accGo").dblclick({ delay: 20 });
   await expect(card(seller, a.ref)).toHaveCount(0);
   await seller.waitForTimeout(500);
   expect(posts).toEqual([a.ref + "/accept"]);
@@ -233,7 +252,9 @@ test("PN6 a double tap counts once, also for the card that moves up", async ({ c
   await seller.route("**/accept", async (r) => { await new Promise((ok) => setTimeout(ok, 1800)); await r.continue(); });
   posts.length = 0;
   await step(seller, b.ref, "accept").click();
-  for (let i = 0; i < 2; i++) { await seller.waitForTimeout(650); await step(seller, b.ref, "accept").click({ force: true }); }
+  await seller.locator('#sheet [data-min="15"]').click();
+  await seller.locator("#accGo").click();
+  for (let i = 0; i < 2; i++) { await seller.waitForTimeout(650); await seller.locator("#accGo").click({ force: true }).catch(() => {}); }
   await expect(card(seller, b.ref)).toHaveCount(0);
   expect(posts).toEqual([b.ref + "/accept"]);
 });
@@ -244,7 +265,7 @@ test("PN7 409: the message, and the list is asked for at once", async ({ context
   await step(seller, o.ref, "reject").click();
   await seller.locator("#reason").fill("No buns");
   expect((await o.cancel()).ok()).toBeTruthy();
-  const asked = seller.waitForRequest((r) => r.method() === "GET" && r.url().endsWith("/api/seller/orders"), { timeout: 2500 });
+  const asked = seller.waitForRequest((r) => r.method() === "GET" && new URL(r.url()).pathname === "/api/seller/orders", { timeout: 2500 });
   await seller.locator("#rejGo").click();
   await expect(seller.locator("#toast")).toContainText("This order is cancelled");
   await asked;
@@ -258,7 +279,7 @@ test("PN8 asking: one at a time, nothing drawn when nothing changed, a late answ
   const list = [{ ref: o.ref, id: o.id, store: "b-burger", title: "Burger Yard", status: "placed", mode: "delivery", pay: "card", total: 10, scheduled: null, placedAt: new Date().toISOString(), customer: "Ada", lines: [] }];
   const seller = await open(context, "seller");
   let now = 0, most = 0, asks = 0, wait = 0;
-  await seller.route("**/api/seller/orders", async (r) => { asks++; most = Math.max(most, ++now); const body = JSON.stringify(list); await new Promise((ok) => setTimeout(ok, wait)); now--; await r.fulfill({ contentType: "application/json", body }).catch(() => {}); });
+  await seller.route((u) => u.pathname === "/api/seller/orders", async (r) => { asks++; most = Math.max(most, ++now); const body = JSON.stringify(list); await new Promise((ok) => setTimeout(ok, wait)); now--; await r.fulfill({ contentType: "application/json", body }).catch(() => {}); });
   await expect(card(seller, o.ref)).toContainText("₺10.00", soon);
   await seller.evaluate(() => { (window as any).__draws = 0; new MutationObserver((m) => { if (m.some((x) => (x.target as Element).id === "view")) (window as any).__draws++; }).observe(document.getElementById("view")!, { childList: true }); });
   wait = 6500; asks = 0;
@@ -269,8 +290,8 @@ test("PN8 asking: one at a time, nothing drawn when nothing changed, a late answ
   expect(await seller.evaluate(() => (window as any).__draws)).toBe(0);
   // the step is taken while an older answer is still on its way
   await seller.route("**/accept", async (r) => { const answer = await r.fetch(); list[0].status = "accepted"; await r.fulfill({ response: answer }); });
-  await seller.waitForRequest((r) => r.url().endsWith("/api/seller/orders"), { timeout: 15_000 });
-  await step(seller, o.ref, "accept").click();
+  await seller.waitForRequest((r) => new URL(r.url()).pathname === "/api/seller/orders", { timeout: 15_000 });
+  await accept(seller, o.ref);
   await expect(seller.locator("#toast")).toHaveText("Order accepted");
   await seller.waitForTimeout(7000); // the older answer would have landed by now
   await expect(card(seller, o.ref)).toHaveCount(0);
@@ -282,7 +303,7 @@ test("PN9 seller hidden: asks every 30 seconds and counts new orders in the titl
   await signIn(seller, "seller");
   let waiting = 2, asks = 0;
   const row = (i: number) => ({ ref: "00000000-0000-0000-0000-00000000000" + i, id: "F-00000" + i, title: "Burger Yard", status: "placed", mode: "delivery", pay: "card", total: 10, scheduled: null, placedAt: new Date().toISOString(), customer: "Ada", lines: [] });
-  await seller.route("**/api/seller/orders", async (r) => { asks++; await r.fulfill({ json: [...Array(waiting)].map((_, i) => row(i)).concat({ ...row(9), status: "accepted" }) }); });
+  await seller.route((u) => u.pathname === "/api/seller/orders", async (r) => { asks++; await r.fulfill({ json: [...Array(waiting)].map((_, i) => row(i)).concat({ ...row(9), status: "accepted" }) }); });
   await seller.clock.runFor(5100);
   await expect(seller).toHaveTitle("(2) swipe seller");
   await hide(seller, true);
@@ -354,8 +375,8 @@ test("PN12 every text field of both answers is escaped", async ({ context }) => 
   const at = new Date().toISOString(), sale = { ref: evil, id: evil, store: evil, title: evil, mode: evil, pay: evil, total: 5, scheduled: evil, placedAt: at, customer: evil, lines: [{ item: evil, name: evil, qty: evil, opts: { [evil]: evil, list: [evil] }, note: evil }] };
   const pack = { ref: evil, id: evil, store: evil, title: evil, storeAddress: evil, items: evil, placedAt: evil, collect: evil, customer: evil, address: evil };
   const seller = await open(context, "seller"), courier = await open(context, "courier1");
-  await seller.route("**/api/seller/orders", (r) => r.fulfill({ json: ["placed", "accepted", "ready", evil].map((status, i) => ({ ...sale, ref: evil + i, status })) }));
-  await courier.route("**/api/courier/orders", (r) => r.fulfill({ json: ["ready", "picked_up", "delivered"].map((status, i) => ({ ...pack, ref: evil + i, status })) }));
+  await seller.route((u) => u.pathname === "/api/seller/orders", (r) => r.fulfill({ json: ["placed", "accepted", "ready", evil].map((status, i) => ({ ...sale, ref: evil + i, status })) }));
+  await courier.route((u) => u.pathname === "/api/courier/orders", (r) => r.fulfill({ json: ["ready", "picked_up", "delivered"].map((status, i) => ({ ...pack, ref: evil + i, status })) }));
   await courier.route("**/api/courier/orders/available", (r) => r.fulfill({ json: [{ ...pack, ref: evil + 9, status: "ready" }] }));
   for (const [p, tabs] of [[seller, ["new", "preparing", "ready", "history"]], [courier, ["available", "mine", "history"]]] as const) {
     for (const t of tabs) { await tab(p, t); await expect(p.locator(".order").first()).toContainText(evil, soon); await clean(p); }
@@ -372,7 +393,7 @@ test("PN13 no connection: the last list stays, and it catches up", async ({ cont
   const o = await place(page);
   const seller = await open(context, "seller");
   await expect(card(seller, o.ref)).toBeVisible();
-  await seller.route("**/api/seller/orders", (r) => r.abort());
+  await seller.route((u) => u.pathname === "/api/seller/orders", (r) => r.abort());
   await expect(seller.locator(".offline")).toHaveText("No connection. Trying again.", soon);
   await expect(card(seller, o.ref)).toBeVisible();
   await seller.unrouteAll();
@@ -392,7 +413,7 @@ test("PN14 signing out of a panel leaves the other sessions alone", async ({ con
   await courier.reload();
   await expect(courier.locator("#out")).toBeVisible();
   // a session that ended on the server
-  await courier.route("**/api/courier/orders", (r) => r.fulfill({ status: 401, body: "" }));
+  await courier.route((u) => u.pathname === "/api/courier/orders", (r) => r.fulfill({ status: 401, body: "" }));
   await expect(courier.locator("#notice")).toHaveText("Your session has ended. Sign in again.", soon);
 });
 
@@ -418,7 +439,7 @@ test("PN15 on a computer the panels keep the 440px phone frame, one list at a ti
   await step(big, o.ref, "reject").click(); // the sheet comes from the bottom, in the frame
   await expect.poll(async () => { const b = (await big.locator("#sheet").boundingBox())!; return [b.x, b.width, Math.round(b.y + b.height)]; }).toEqual([420, 440, 900]);
   await big.keyboard.press("Escape");
-  await step(big, o.ref, "accept").click();
+  await accept(big, o.ref);
   await big.locator('[data-tab="preparing"]').click();
   await expect(big.locator('[data-col="preparing"]').locator(`[data-order="${o.ref}"]`)).toBeVisible();
   for (const width of [360, 390, 768, 899, 900, 1024]) {

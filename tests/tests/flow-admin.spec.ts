@@ -221,7 +221,8 @@ test("AD5 a courier: a button in the closed panel gives the same message; with a
   await applyFor(page, p.token, "courier");
   await approve(page, token, p.email, null);
   const ref = await order(page, "b-burger", "f4", 1);
-  for (const s of ["accept", "ready"]) expect((await post(page, `/api/seller/orders/${ref}/${s}`, seller)).ok()).toBeTruthy();
+  for (const s of ["accept", "ready"]) expect((await post(page, `/api/seller/orders/${ref}/${s}`, seller, s === "accept" ? { prepMinutes: 15 } : {})).ok()).toBeTruthy();
+  expect((await post(page, "/api/courier/shift", p.token, { on: true })).ok()).toBeTruthy(); // [K1] a new courier starts off shift
   const courier = await panel(context, "courier", p.email, PW), o = courier.locator(`[data-order="${ref}"]`);
   await o.locator('[data-step="claim"]').click();
   await expect(courier.locator("#toast")).toHaveText("Package is yours");
@@ -239,7 +240,7 @@ test("AD5 a courier: a button in the closed panel gives the same message; with a
   await expect(courier.locator("#toast")).toHaveText("Package given back");
   await tab(courier, "available");
   await expect(o).toBeVisible();
-  await courier.route("**/api/courier/orders", (r) => r.abort()); // the next request is the button's
+  await courier.route((u) => u.pathname === "/api/courier/orders", (r) => r.abort()); // the next request is the button's
   expect((await revoke()).ok()).toBeTruthy();
   await courier.waitForTimeout(700);
   await o.locator('[data-step="claim"]').click();

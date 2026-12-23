@@ -22,8 +22,12 @@ const sub = (page: Page) => page.locator("#tSub");
 const kv = (page: Page) => page.locator("dl.kv").last();
 const lira = (n: number) => "₺" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** [D1] The customer's 4-digit code of each order, read with the customer's own session, for the courier's last step. */
+const codes: Record<string, string> = {};
 const tokens: Record<string, string> = {};
 async function step(page: Page, ref: string, s: string, data?: object) {
+  if (!data && s === "accept") data = { prepMinutes: 15 };
+  if (!data && s === "deliver") data = { code: codes[ref], idChecked: true };
   const who: Who = ["accept", "reject", "ready", "out-of-stock"].includes(s) ? "seller" : "courier1";
   if (!tokens[who]) tokens[who] = (await (await page.request.post(ORIGIN + "/api/auth/login", { data: { email: who + "@example.com", password: PASSWORD } })).json()).token;
   const r = await page.request.post(`${ORIGIN}/api/${who === "seller" ? "seller" : "courier"}/orders/${ref}/${s}`, { data, headers: { Authorization: "Bearer " + tokens[who] } });
@@ -42,7 +46,16 @@ async function open(ctx: BrowserContext, who: Who) {
 }
 const tab = (page: Page, t: string) => page.locator(`[data-tab="${t}"]`).click();
 const card = (page: Page, ref: string) => page.locator(`[data-order="${ref}"]`);
-const press = (page: Page, ref: string, s: string) => card(page, ref).locator(`[data-step="${s}"]`).first().click();
+const press = async (page: Page, ref: string, s: string) => {
+  await card(page, ref).locator(`[data-step="${s}"]`).first().click();
+  if (s === "accept") { await page.locator('#sheet [data-min="15"]').click(); await page.locator("#accGo").click(); } // [T2]
+};
+/** [D1, D2] The courier's last step: the customer's code, and the ID check where the sheet asks for it. */
+async function handOver(page: Page, ref: string) {
+  await page.locator("#code").fill(codes[ref]);
+  if (await page.locator("#idChecked").count()) await page.locator("#idChecked").click();
+  await page.locator("#delGo").click();
+}
 
 /** Presses the button that pays and gives the order as the browser sent it. */
 async function pay(page: Page) {
@@ -52,7 +65,9 @@ async function pay(page: Page) {
   await expect(page.locator("#h1")).toHaveText("Your order");
   const o = (await state(page)).orders[0];
   const r = await page.request.get(`${ORIGIN}/api/services/orders/${o.id}`, { headers: { Authorization: "Bearer " + (await mine(page)) } });
-  return { id: o.id as string, ref: (await r.json()).ref as string, total: o.total as number, body };
+  const j = await r.json();
+  codes[j.ref] = j.code;
+  return { id: o.id as string, ref: j.ref as string, total: o.total as number, body };
 }
 /** Changes the kept state, as a page that was opened before would have left it; read again by the next go(). */
 const change = (page: Page, how: (s: any, arg: any) => void, arg?: unknown) => page.evaluate(([how, arg]) => {
@@ -128,8 +143,11 @@ test("SO1 express: from basket to door, with what to do per item and the age che
   await everywhere(page, id, "On the way");
   await expect(page.locator("#view")).not.toContainText(/Selin|Replaced/);
   await press(courier, ref, "deliver");
-  await expect(courier.locator("#sheet")).toContainText("Check their ID first.");
-  await courier.locator("#yes").click();
+  await expect(courier.locator("#sheet")).toContainText("I checked their ID");
+  await courier.locator("#code").fill(codes[ref]);
+  await courier.locator("#delGo").click();
+  await expect(courier.locator("#idCheckedErr")).toHaveText("Check their ID first.");
+  await handOver(courier, ref);
   await expect(head(page)).toHaveText("Delivered", soon);
   await everywhere(page, id, "Delivered");
   await expect(page.locator("#view")).not.toContainText(/Selin|Replaced/);
@@ -235,7 +253,7 @@ test("SO4 water: deposit in the basket, at checkout and on the order; three stag
   await expect(head(page)).toHaveText("On the way", soon);
   await press(courier, ref, "deliver");
   await expect(courier.locator("#sheet")).toContainText("Take back 2 empty bottles.");
-  await courier.locator("#yes").click();
+  await handOver(courier, ref);
   await expect(head(page)).toHaveText("Delivered", soon);
   await everywhere(page, id, "Delivered");
 });

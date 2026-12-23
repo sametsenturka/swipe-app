@@ -20,8 +20,12 @@ const head = (page: Page) => page.locator("#tHead");
 const kv = (page: Page) => page.locator("dl.kv").last();
 const pack = (page: Page, id: string) => page.locator(`[data-pack="${id}"]`);
 
+/** [D1] The customer's 4-digit code of each order, read with the customer's own session, for the courier's last step. */
+const codes: Record<string, string> = {};
 const tokens: Record<string, string> = {};
 async function step(page: Page, who: Who, ref: string, s: string, data?: object) {
+  if (!data && s === "accept") data = { prepMinutes: 15 };
+  if (!data && s === "deliver") data = { code: codes[ref], idChecked: true };
   if (!tokens[who]) tokens[who] = (await (await page.request.post(ORIGIN + "/api/auth/login", { data: { email: who + "@example.com", password: PASSWORD } })).json()).token;
   const r = await page.request.post(`${ORIGIN}/api/${who === "courier1" ? "courier" : "seller"}/orders/${ref}/${s}`, { data, headers: { Authorization: "Bearer " + tokens[who] } });
   expect(r.ok(), s + " " + (await r.text())).toBeTruthy();
@@ -53,6 +57,8 @@ async function buy(page: Page, o: { items?: string[]; promo?: boolean; pay?: str
   const answer = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/services/orders"));
   await page.locator("#place").click();
   const r = await answer, body = r.request().postDataJSON(), packages = (await r.json()).packages as Pack[];
+  const mine = await page.evaluate(() => localStorage.getItem("swipe.auth"));
+  for (const p of packages) codes[p.ref] = (await (await page.request.get(`${ORIGIN}/api/services/orders/${p.id}`, { headers: { Authorization: "Bearer " + mine } })).json()).code;
   await expect(page.locator("#tHead")).toBeVisible();
   return { body, packages };
 }
@@ -82,6 +88,8 @@ test("MK1 a mixed basket: one payment, two packages that each seller moves on al
 
   // the page of one package also follows the other one
   await card(seller2, sp.ref).locator('[data-step="accept"]').click();
+  await seller2.locator('#sheet [data-min="15"]').click();
+  await seller2.locator("#accGo").click();
   await expect(pack(page, sp.id)).toContainText("Preparing", soon);
   await expect(head(page)).toHaveText("Order sent");
   await step(page, "seller2", sp.ref, "ready");
