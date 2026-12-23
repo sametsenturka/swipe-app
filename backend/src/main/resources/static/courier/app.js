@@ -1,7 +1,7 @@
 {
-/* swipe panels: what the seller's and the courier's page share. Sign in, asking the server, buttons, sheets, drawing.
+/* swipe panels: what the seller's, the courier's and the admin's page share. Sign in, asking the server, buttons, sheets, drawing.
  * Not on api.js: that one uses the customer's session and may open a guest account. Each panel has a session key of its own,
- * so a customer, a seller and a courier can be open in one browser.
+ * so a customer, a seller, a courier and an admin can be open in one browser.
  * Names, notes, addresses and options are typed by other people: everything goes through esc(). */
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -29,8 +29,10 @@ const clock = () => document.querySelectorAll('[data-since]').forEach(e => { con
 let C, AUTH = null, DATA = null, OFF = '', NOTICE = '', EMAIL = '';
 const readAuth = () => { try { const a = JSON.parse(localStorage.getItem(C.key) || 'null'); return a && a.token ? a : null; } catch (e) { return null; } };
 const forget = notice => { stop(); const mine = readAuth(); if (AUTH && mine && mine.token === AUTH.token) localStorage.removeItem(C.key);
-  AUTH = null; DATA = null; OFF = ''; NOTICE = notice || ''; Object.keys(DRAFT).forEach(k => delete DRAFT[k]); closeSheet(); paint(true); };
-const wrongRole = () => `This account is not a ${C.role} account. Sign in with the email that has ${C.role} access.`;
+  AUTH = null; DATA = null; OFF = ''; NOTICE = notice || ''; Object.keys(DRAFT).forEach(k => delete DRAFT[k]); C.reset && C.reset(); closeSheet(); paint(true); };
+const wrongRole = () => `This account is not ${C.a || 'a'} ${C.role} account. Sign in with the email that has ${C.role} access.`;
+/** The role was there when this person signed in and is gone now. */
+const roleGone = () => `This account is not ${C.a || 'a'} ${C.role} account any more, so this panel was closed.${C.gone ?? ' You can apply again in your swipe account.'}`;
 
 /* ── HTTP ── */
 async function req(method, path, {body, key, token, ctrl = new AbortController()} = {}) {
@@ -44,9 +46,9 @@ async function req(method, path, {body, key, token, ctrl = new AbortController()
   if (!r.ok) throw {status:r.status, code:j.code, field:j.field, message:j.detail || 'Something went wrong. Try again.'};
   return j;
 }
-const load = async (token, ctrl) => { const out = []; for (const p of C.paths) out.push(await req('GET', p, {token, ctrl})); return out; }; // one after the other
+const load = async (token, ctrl) => { const out = []; for (const p of C.paths) out.push(await req('GET', p, {token, ctrl})); if (C.more) out.push(await C.more(token, ctrl)); return out; }; // one after the other
 /** True when the error ended the session here. */
-const ended = e => { if (e.status === 401) forget('Your session has ended. Sign in again.'); else if (e.code === 'wrong_role') forget(wrongRole()); else return false; return true; };
+const ended = e => { if (e.status === 401) forget('Your session has ended. Sign in again.'); else if (e.code === 'wrong_role') forget(roleGone()); else return false; return true; };
 
 /* ── asking: 5 s after the last answer; hidden pages ask every C.hidden ms, or not at all when that is 0 ── */
 const EVERY = 5000;
@@ -72,13 +74,13 @@ const newKey = () => crypto.randomUUID ? crypto.randomUUID() : Date.now().toStri
 /** Resolves to null when it worked, else to the error. The answer that was on its way is dropped: it may be older than this step. */
 function act(ref, step, body) {
   if (BUSY.has(ref) || !AUTH) return Promise.resolve({busy:true});
-  const token = AUTH.token, key = newKey(), path = `${C.api}/${encodeURIComponent(ref)}/${step}`;
+  const token = AUTH.token, key = newKey(), path = `${C.path ? C.path(step) : C.api}/${encodeURIComponent(ref)}/${step}`;
   BUSY.add(ref); acting++; stop(); paint(true);
   const send = () => req('POST', path, {body, key, token});
   const run = async () => { let err = null;
     try { let o; try { o = await send(); } catch (e) { if (e.status !== 0) throw e; o = await send(); } // lost answer: same key, so it counts once
       if (AUTH && AUTH.token === token && DATA) DATA = C.apply(DATA, o, step); say(C.done[step]); }
-    catch (e) { err = e; if (!(AUTH && AUTH.token === token) || !ended(e)) say(e.message); }
+    catch (e) { err = e; if (!(AUTH && AUTH.token === token) || !ended(e) && !(C.quiet && C.quiet(e))) say(e.message); }
     BUSY.delete(ref); acting--; paint(true); if (!acting) ask();
     return err; };
   return queue = queue.then(run);
@@ -90,12 +92,12 @@ const toast = $('toast'); let tt;
 const say = m => { toast.textContent = m; toast.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toast.classList.remove('on'), 4500); };
 const sheet = $('sheet'), scrim = $('scrim'), tabbar = $('tabbar'); let opener = null; sheet.inert = true;
 const openSheet = (html, sel) => { opener = sel; sheet.innerHTML = `<div class="grab"></div>${html}<button type="button" class="ic sheetx" data-close aria-label="Close">${ico(I.x)}</button>`;
-  $('view').inert = tabbar.inert = true; sheet.inert = false; sheet.classList.add('on'); scrim.classList.add('on'); sheet.setAttribute('aria-hidden', 'false'); sheet.querySelector('textarea,button').focus(); };
+  $('view').inert = tabbar.inert = true; sheet.inert = false; sheet.classList.add('on'); scrim.classList.add('on'); sheet.setAttribute('aria-hidden', 'false'); sheet.querySelector('textarea,input,select,button').focus(); };
 const closeSheet = () => { if (sheet.inert) return; $('view').inert = tabbar.inert = false; sheet.inert = true; sheet.classList.remove('on'); scrim.classList.remove('on'); sheet.setAttribute('aria-hidden', 'true');
   (opener && document.querySelector(opener) || $('h1'))?.focus({preventScroll:true}); };
 scrim.addEventListener('click', closeSheet);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
-sheet.addEventListener('keydown', e => { if (e.key !== 'Tab') return; const f = [...sheet.querySelectorAll('button,textarea')], i = f.indexOf(document.activeElement);
+sheet.addEventListener('keydown', e => { if (e.key !== 'Tab') return; const f = [...sheet.querySelectorAll('button,textarea,input,select')], i = f.indexOf(document.activeElement);
   if (e.shiftKey && i <= 0) { f[f.length - 1].focus(); e.preventDefault(); } else if (!e.shiftKey && i === f.length - 1) { f[0].focus(); e.preventDefault(); } });
 /** A step that can not be undone asks once more. The sheet stays until the server has answered. */
 const confirmStep = (o, step, title, text, yes, body, line) => { openSheet(`<h2 id="sheetT">${title}</h2><p class="body">${text}</p><div class="stack"><button type="button" class="btn primary" id="yes">${yes}</button><button type="button" class="btn secondary" data-close>Not yet</button></div>`, btnSel(o.ref, step, line));
@@ -110,20 +112,22 @@ const btn = (o, step, label, cls, dialog, line) => `<button type="button" class=
 const kv = rows => `<dl class="kv">${rows.filter(Boolean).map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl>`;
 const wide = matchMedia('(min-width:900px)');
 const tabNow = () => { const h = location.hash.slice(1); return C.tabs.some(t => t[0] === h) ? h : C.tabs[0][0]; };
-const section = (k, list) => { const t = C.tabs.find(x => x[0] === k); return `<section class="col" data-col="${k}" aria-label="${t[1]}">${wide.matches && k !== 'history' ? `<div class="sh"><h2>${t[1]}</h2><span class="cnt">${list.length}</span></div>` : ''}${list.length ? list.map(o => C.card(o, k)).join('') : `<p class="empty">${t[3]}</p>`}</section>`; };
+/** Side by side on a computer. The admin's lists are looked at one at a time. */
+const board = k => wide.matches && !C.single && k !== 'history';
+const section = (k, list) => { const t = C.tabs.find(x => x[0] === k); return `<section class="col" data-col="${k}" aria-label="${t[1]}">${C.head ? C.head(k) : ''}${board(k) ? `<div class="sh"><h2>${t[1]}</h2><span class="cnt">${list.length}</span></div>` : ''}${list.length ? list.map(o => C.card(o, k)).join('') : `<p class="empty">${t[3]}</p>`}</section>`; };
 const SAMPLE = '<p class="note">Design sample: stores, prices and people are example values.</p>';
 const signInPage = () => `<div class="login"><span class="logo">swipe<i aria-hidden="true"></i></span><h1 id="h1" class="big" tabindex="-1">${C.name}</h1><p class="body">${C.intro}</p>
   ${NOTICE ? `<p class="risk strong" role="alert" id="notice">${esc(NOTICE)}</p>` : ''}
   <form id="f" novalidate><div class="field"><label for="email">Email</label><input id="email" class="inp" type="email" autocomplete="username" inputmode="email" autocapitalize="off" aria-describedby="emailErr" value="${esc(EMAIL)}"><p class="err" id="emailErr" hidden></p></div>
   <div class="field"><label for="password">Password</label><input id="password" class="inp" type="password" autocomplete="current-password" aria-describedby="passwordErr"><p class="err" id="passwordErr" hidden></p></div>
   <button type="submit" class="btn primary full" id="go">Sign in</button></form></div>${SAMPLE}`;
-const page = () => { const tab = tabNow(), cols = DATA && C.sort(DATA), t = C.tabs.find(x => x[0] === tab), board = wide.matches && tab !== 'history';
-  return `<div class="top"><div><span class="logo">swipe<i aria-hidden="true"></i> ${C.role}</span><h1 id="h1" tabindex="-1">${board ? C.board : t[1]}</h1></div><button type="button" class="btn quiet" id="out">Sign out</button></div>
+const page = () => { const tab = tabNow(), cols = DATA && C.sort(DATA), t = C.tabs.find(x => x[0] === tab), all = board(tab);
+  return `<div class="top"><div><span class="logo">swipe<i aria-hidden="true"></i> ${C.role}</span><h1 id="h1" tabindex="-1">${all ? C.board : t[1]}</h1></div><button type="button" class="btn quiet" id="out">Sign out</button></div>
   <p class="who">${esc(AUTH.name)} · ${esc(AUTH.email)}</p>${OFF ? `<p class="offline" role="status">${esc(OFF)}</p>` : ''}
-  ${cols ? `<div class="cols${board ? ' board' : ''}">${(board ? C.tabs.map(x => x[0]).filter(k => k !== 'history') : [tab]).map(k => section(k, cols[k])).join('')}</div>` : '<p class="empty">Loading orders</p>'}
+  ${cols ? `<div class="cols${all ? ' board' : ''}">${(all ? C.tabs.map(x => x[0]).filter(k => k !== 'history') : [tab]).map(k => section(k, cols[k])).join('')}</div>` : `<p class="empty">${C.loading || 'Loading orders'}</p>`}
   ${SAMPLE}`; };
-const nav = () => { const tab = tabNow(), cols = DATA && C.sort(DATA), all = wide.matches ? [[C.tabs[0][0], C.board, C.tabs[0][2]], C.tabs.at(-1)] : C.tabs;
-  return all.map(([k, l, i]) => { const n = !wide.matches && k !== 'history' && cols ? cols[k].length : 0; return `<button type="button" data-tab="${k}"${k === tab || (wide.matches && k !== 'history' && tab !== 'history') ? ' aria-current="page"' : ''}>${ico(i)}<span>${l}${n ? `<span class="cnt">${n}</span>` : ''}</span></button>`; }).join(''); };
+const nav = () => { const tab = tabNow(), cols = DATA && C.sort(DATA), many = wide.matches && !C.single, all = many ? [[C.tabs[0][0], C.board, C.tabs[0][2]], C.tabs.at(-1)] : C.tabs;
+  return all.map(([k, l, i]) => { const n = !cols ? 0 : C.count ? C.count(k, cols) : !many && k !== 'history' ? cols[k].length : 0; return `<button type="button" data-tab="${k}"${k === tab || (many && k !== 'history' && tab !== 'history') ? ' aria-current="page"' : ''}>${ico(i)}<span>${l}${n ? `<span class="cnt">${n}</span>` : ''}</span></button>`; }).join(''); };
 let drawn = null, drawnNav = null, press = false, missed = false;
 /** Draws only when the page would look different. An answer that lands while a finger is down waits, so the tap is not lost. */
 function paint(force) {
@@ -133,7 +137,9 @@ function paint(force) {
   if (bar !== drawnNav) { const f = tabbar.contains(document.activeElement) && document.activeElement.dataset.tab; tabbar.innerHTML = drawnNav = bar; tabbar.hidden = !bar; tabbar.style.gridTemplateColumns = `repeat(${tabbar.children.length || 1},1fr)`; if (f) tabbar.querySelector(`[data-tab="${f}"]`)?.focus(); }
   if (html === drawn) return clock();
   const f = document.activeElement, inside = v.contains(f), sel = inside && (f.id ? '#' + f.id : f.dataset.step ? btnSel(f.dataset.ref, f.dataset.step, f.dataset.line) : null);
+  const typed = [...v.querySelectorAll('[data-keep]')].map(x => [x.id, x.value, x.selectionStart, x.selectionEnd]); // a new list must not empty a field
   drawn = html; v.className = AUTH ? 'tabs' : ''; v.innerHTML = html; clock();
+  typed.forEach(([id, value, a, b]) => { const x = $(id); if (x) { x.value = value; x.setSelectionRange(a, b); } });
   if (inside) (sel && document.querySelector(sel) || $('h1')).focus({preventScroll:true});
   if (!AUTH) $('f').addEventListener('submit', signIn);
 }

@@ -20,7 +20,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** The local seller and couriers, and what keeps them off the live site. */
+/** The local sellers, couriers and admin, and what keeps them off the live site. */
 @SpringBootTest
 @ActiveProfiles("test")
 class DevPeopleTest {
@@ -33,15 +33,16 @@ class DevPeopleTest {
   @Autowired Flyway flyway;
 
   @Test
-  void makesTwoSellersAndTwoCouriersOnlyOnALocalDatabase() {
+  void makesTheLocalPeopleOnlyOnALocalDatabase() {
     flyway.clean();
     flyway.migrate();
     DevPeople people = new DevPeople(db, source, tx, passwords, onboarding);
     assertEquals(-1, people.make("jdbc:postgresql://ep-example.eu-central-1.aws.neon.tech/swipe?sslmode=require"));
     assertEquals(0, db.sql("select count(*) from users").query(Long.class).single());
-    assertEquals(4, people.make("jdbc:postgresql://localhost:5432/swipe"));
+    assertEquals(5, people.make("jdbc:postgresql://localhost:5432/swipe"));
     assertEquals(0, people.make("jdbc:postgresql://localhost:5432/swipe"), "a second start adds nobody");
     assertEquals(2, db.sql("select count(*) from users where role = 'courier'").query(Long.class).single());
+    assertEquals("admin@example.com", db.sql("select email from users where role = 'admin'").query(String.class).single());
     assertEquals(7, db.sql("select count(*) from stores s join users u on u.id = s.owner_id where u.role = 'seller'").query(Long.class).single());
     assertEquals(List.of("bk seller2@example.com", "ev seller2@example.com", "ka seller@example.com", "nw seller@example.com", "sp seller2@example.com"),
         db.sql("select m.id || ' ' || u.email from market_sellers m join users u on u.id = m.owner_id order by m.id").query(String.class).list());

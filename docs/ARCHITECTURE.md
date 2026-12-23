@@ -7,7 +7,7 @@
 | Backend | Spring Boot 4.2, Java 21, Spring MVC | Asked for by the team. |
 | Data access | Spring `JdbcClient` and plain SQL | The schema is the product here (ledger, orders); SQL keeps every lock and constraint visible. |
 | Database | Postgres 17 on Neon, project `carsi-marketplace`, database `swipe` | Existing Neon project; a separate database so the marketplace demo is untouched. |
-| Migrations | Flyway (`backend/src/main/resources/db/migration`) | V1 schema, V2 services catalogue, V3 instruments, V4 username, V5 hardening (swipe+, token revocation, option holdings, idempotency), V6 store offers, V7 food order flow (roles, store owners, couriers, order events), V8 the same for express, water and flowers, V9 for market (sellers, packages). Runs on start. |
+| Migrations | Flyway (`backend/src/main/resources/db/migration`) | V1 schema, V2 services catalogue, V3 instruments, V4 username, V5 hardening (swipe+, token revocation, option holdings, idempotency), V6 store offers, V7 food order flow (roles, store owners, couriers, order events), V8 the same for express, water and flowers, V9 for market (sellers, packages), V10 admin role, applications and the admins' log. Runs on start. |
 | Auth | Stateless JWT (HS256) via Spring Security resource server; BCrypt passwords | Email and password; an account is required. Guest accounts exist only with `GUESTS=true` (dev and test profiles). Signing out revokes the account's tokens. |
 | Web client | The approved prototypes, served by Spring Boot, with `api.js` in front | They pass the flow tests and the design-system standards. `mobile/` is an Expo app that shows the same site. |
 | API docs | springdoc, `/api/docs` | |
@@ -21,9 +21,10 @@
 | `/finance/` | SwipeFinance | `finance-src/bank.js` and the shared kit in `services-src/core.js` | `fin` |
 | `/invest/` | SwipeInvest | `invest-src/inv.js` | `inv` |
 | `/crypto/` | SwipeCrypto | the same `inv.js`; the address decides which app it is | `inv` |
-| `/account/` | sign in, create account | `account-src/` | none |
+| `/account/` | sign in, create account, apply to become a seller or courier | `account-src/` | none |
 | `/seller/` | swipe seller, the restaurant's panel | `panel-src/panel.js`, `seller.js` | none |
 | `/courier/` | swipe courier, the courier's panel | `panel-src/panel.js`, `courier.js` | none |
+| `/admin/` | swipe admin: applications, stores, people, log | `panel-src/panel.js`, `admin.js` | none |
 
 SwipeInvest and SwipeCrypto share one investment account, so buying power is the same in both; each shows only its own assets, orders and notifications, and a link to the other app's screen leads there. `app-look.css` (headers), `splash.html` (launch screen) and `web/img/apps/` (icons) are put into each app's page by `build.sh`.
 
@@ -68,7 +69,7 @@ Each app keeps one JSON document per user (`app_state`): addresses, baskets, wat
 | Courier | `POST /api/courier/orders/{ref}/undelivered` `{reason}` | `nobody_home`, `no_id` or `wrong_address`. Pays back what is left of a balance payment, nothing is collected at the door. A SWIPE50 code stays used and help stays closed |
 | Customer | `POST /api/services/orders/{id}/address` `{address}` | Flowers only, until the courier has picked them up |
 
-`ref` is a uuid, because the order number is only unique per customer. The role is read from `users.role` on every request: the wrong role gets 403, someone else's order 404, the wrong status 409. Registering always makes a `customer`; roles, `stores.owner_id` and `market_sellers.owner_id` are set in the database. Every change locks the order row and adds a row to `order_events`.
+`ref` is a uuid, because the order number is only unique per customer. The role is read from `users.role` on every request: the wrong role gets 403, someone else's order 404, the wrong status 409. Registering always makes a `customer`; an admin gives the seller and courier roles and the owners of stores and market sellers (see Admin panel). `claim` reads the role once more and holds it until it is done, so a role taken back at that moment leaves no package behind. Every change locks the order row and adds a row to `order_events`.
 
 `total` is what was paid at first and never changes; everything given back before the end adds up in `refunded`. Reject, cancel and undelivered pay back `total - refunded`, and that is also what is collected at the door.
 
@@ -94,7 +95,7 @@ Placing an order, for every service but rides, first locks the customer's row wi
 
 V7 marks food orders from before this flow as `delivered`, except those planned for a later time and placed in the last 2 days: they stay `placed`. V8 does the same for express, water and flowers (flowers: 3 days), and fills recipient, address and card message of the flower orders still open from `extra`. An open express or water order from before has no address; the panel says so. V9 marks every `placed` market order as `delivered`, as market has no delivery times. Those keep no seller, because one could hold items of several, and are in no seller's list.
 
-To try it locally, start with `SPRING_PROFILES_ACTIVE=dev`: `DevPeople` makes `seller@example.com` (Burger Yard, Ocakbaşı Kadıköy, swipe express, the water dealers, Atelier Flora, and in the market Northwind Audio and Kadıköy Textile), `seller2@example.com` (Evim Home, Peak Sports, Kitapçı), `courier1@example.com` and `courier2@example.com`; the password is in that class. On every start, stores and market sellers of that list without an owner go to that person, also when the account was there before. It does nothing unless the database is on this machine.
+To try it locally, start with `SPRING_PROFILES_ACTIVE=dev`: `DevPeople` makes `seller@example.com` (Burger Yard, Ocakbaşı Kadıköy, swipe express, the water dealers, Atelier Flora, and in the market Northwind Audio and Kadıköy Textile), `seller2@example.com` (Evim Home, Peak Sports, Kitapçı), `courier1@example.com`, `courier2@example.com` and `admin@example.com`; the password is in that class. On every start, stores and market sellers of that list without an owner go to that person, also when the account was there before. It does nothing unless the database is on this machine.
 
 The customer reads it from `GET /api/services/orders` (all) and `GET /api/services/orders/{id}` (one), which for these five also give `reason` (why it was rejected, or the code of why it was not delivered), `courier` (first name only), `deliveredAt`, `refunded`, `out` (items taken out, with the money), `empties`, for flowers `address` and for market `group` and `seller`. The web app keeps that answer with the order as `srv`, and Activity, the tracking page and both home pages show it (`orders.js` in `services-src`, `swipe-home.html`; what they and the panels must say the same is in `web/js/orders.js`). It asks every 4 seconds on the tracking page and every 15 on the others while such an order is open: one request at a time, not while hidden, and it saves and repaints only when something changed. Orders the server does not know (`?demo=full`) and rides are still timed in the page. Each market package is an order of its own there too; its page lists the others of the basket and follows them as well. `reason` and `courier` are written by other people, so they always go through `esc()`. The first time either page hears of a rejected or undelivered order it adds one note to the inbox (id `rej-<order>` or `und-<order>`, so it can not repeat; for market it names the seller and says what happens to the other packages) and the home cards show it for two minutes.
 
@@ -102,71 +103,66 @@ The customer reads it from `GET /api/services/orders` (all) and `GET /api/servic
 
 Errors come back as RFC 9457 problems with `field` and a sentence; the page shows them under that field, the same way as its own checks.
 
-## Seller and courier panels
+## Seller, courier and admin panels
 
-`/seller/` and `/courier/` are pages of their own on the services shell, with `panel-src/panel.css`. They do not load `api.js`, which uses the customer's session and may open a guest account.
+`/seller/`, `/courier/` and `/admin/` are pages of their own on the services shell, with `panel-src/panel.css`. They do not load `api.js`, which uses the customer's session and may open a guest account.
 
-- **Session.** `swipe.seller.auth` and `swipe.courier.auth` in localStorage, next to the customer's `swipe.auth`, so all three can be open in one browser. After the password the panel asks for its order list: 403 means the wrong role, and then nothing is kept. That token is not signed out on the server, as signing out ends every session of the account. The "Sign out" button does do that.
+- **Session.** `swipe.seller.auth`, `swipe.courier.auth` and `swipe.admin.auth` in localStorage, next to the customer's `swipe.auth`, so all of them can be open in one browser. After the password the panel asks for its order list: 403 means the wrong role, and then nothing is kept. That token is not signed out on the server, as signing out ends every session of the account. The "Sign out" button does do that. A role that is taken back while the panel is open closes it on the next request, with a message that says so.
 - **Asking.** 5 seconds after the last answer, one request at a time (the courier's two lists one after the other). When the page is seen again it asks at once. While hidden the courier's page does not ask. The seller's page asks every 30 seconds and shows how many orders wait for an answer in the tab's title: "(2) swipe seller". Browsers may slow timers in a tab that has been hidden for some minutes to about once a minute, and a phone may stop them altogether; real alerts need push notifications.
 - **Drawing.** Only when the page would look different; the time since the order is filled in separately. The reason for a rejection is typed in a sheet outside the list, and kept as a draft per order until it is sent or the page is left.
 - **Buttons.** One action per order at a time, with an `Idempotency-Key`. A running question is dropped first, so an older answer can not undo the step. A second tap at the same place within 0.6 s is ignored, as the next card may have moved up there. After any error, 409 included, the message shows and the list is asked for again. "Delivered", "Out of stock", "Not delivered" (with a reason) and, for pickup, "Handed over" ask once more; the other steps are one tap.
 - **Text.** Names, notes, addresses, options, store names and `scheduled` go through `esc()`; toasts use `textContent`.
-- **Layout.** From 900px the open lists stand side by side, wider than the 440px frame. The design-system test L2 therefore does not apply to these two pages.
+- **Layout.** From 900px the open lists stand side by side, wider than the 440px frame. The design-system test L2 therefore does not apply to these pages. The admin's lists are shown one at a time, also on a computer.
 
-### Giving someone a role on the live database
+## Admin panel
 
-There is no screen for this. The person first creates an account at `/account/`. Then run this in the Neon SQL editor, on database `swipe`, with the email in small letters. Each `update` must say 1 row, or the number written above it; if not, use `rollback` instead of `commit`.
+`AdminController` reads the role from the database on every call (`Roles.require`); any other role gets 403.
+
+| Who | Endpoint | Does |
+| --- | --- | --- |
+| Customer | `GET /api/applications` | Their role now and their latest application, with the reason of a rejection |
+| Customer | `POST /api/applications` `{kind, wanted, note}` | `seller` (store in their own words and a note) or `courier` (note optional). Not for guests (403) or accounts with a role (409). One open application per person, kept by a unique index |
+| Admin | `GET /api/admin/applications` | The ones waiting, the longest wait first |
+| Admin | `POST /api/admin/applications/{ref}/approve` `{place}` | `place` for a seller: `store:<id>` or `market:<id>`, without an owner. Role, owner, decision and log are one transaction |
+| Admin | `POST /api/admin/applications/{ref}/reject` `{reason}` | The person sees the reason and may apply again |
+| Admin | `GET /api/admin/stores` | Stores and market sellers: without an owner first, of those the most orders waiting first. After a release this shows whose orders nobody can accept. `m-market` is left out, as owning it gives nothing |
+| Admin | `POST /api/admin/stores/{ref}/assign` `{email, was, confirm}`, `/remove` `{was, confirm}` | The new owner must be a seller already. `was` is the owner the admin saw: 409 `owner_changed` when that is out of date |
+| Admin | `GET /api/admin/people`, `POST /people/search` `{email}` | Everyone with a role; a customer only by their whole email |
+| Admin | `POST /api/admin/people/{ref}/revoke` `{confirm}` | Back to customer. Not while a courier has a package that is `ready` or `picked_up` (409 `open_packages`). A seller's stores lose their owner in the same transaction |
+| Admin | `GET /api/admin/log` | The last 200 changes: who, what, to whom, which store, when (`admin_actions`) |
+
+- **Warning.** Changing or removing an owner, or a seller's role, with open orders (`placed`, `accepted`, `ready`) answers 409 `open_orders` with their number. The panel shows it and sends the same again with `confirm: true`.
+- **Two at once.** Locks are taken in the order application, person, store. Of two admins the second gets 409 `already_decided`. Approving locks the account and reads its role again: one that is not `customer` any more gives 409 `not_customer` and is not written over.
+- **The admin role** can not be given or taken in the app, also not one's own. Only SQL does (below), and that is not in the log.
+- **Not shown.** Of orders the admin gets counts only. No query here reads addresses, order contents or balances.
+
+### The first admin on the live database
+
+The person first creates an account at `/account/`. Then run this in the Neon SQL editor, on database `swipe`, with the email in small letters. The `update` must say 1 row; if not, use `rollback` instead of `commit`.
 
 ```sql
--- a seller and their store
 begin;
-update users set role = 'seller' where email = 'person@example.com' and not guest;
-update stores set owner_id = (select id from users where email = 'person@example.com' and role = 'seller')
- where id = 'b-burger' and owner_id is null;
+update users set role = 'admin' where email = 'person@example.com' and role = 'customer' and not guest;
 commit;
 
--- the stores that came with express, water and flowers. Each may have its own owner; this gives all of them to one person
--- (the first line says 1 row, the second 5: x-swipe, w-erikli, w-hayat, w-sirma, c-flora)
-begin;
-update users set role = 'seller' where email = 'person@example.com' and not guest;
-update stores set owner_id = (select id from users where email = 'person@example.com' and role = 'seller')
- where (id in ('x-swipe', 'c-flora') or id like 'w-%') and owner_id is null;
-commit;
-
--- the market's sellers. Each may have its own owner; run it once per person with their ids (2 ids here, so 2 rows).
--- nw Northwind Audio, ka Kadıköy Textile, ev Evim Home, sp Peak Sports, bk Kitapçı
-begin;
-update users set role = 'seller' where email = 'person@example.com' and not guest;
-update market_sellers set owner_id = (select id from users where email = 'person@example.com' and role = 'seller')
- where id in ('nw', 'ka') and owner_id is null;
-commit;
-
--- the address the courier collects at; V9 filled in example addresses
-update market_sellers set address = 'Street 1, District' where id = 'nw';
-
--- a courier
-update users set role = 'courier' where email = 'person@example.com' and not guest;
-
--- check: every store with this flow and its owner (no email: nobody can accept its orders), and everyone with a role
-select s.svc, s.id, s.name, u.email, u.role from stores s left join users u on u.id = s.owner_id where s.svc in ('food', 'express', 'water', 'flowers') order by u.email is not null, s.svc, s.id;
-select m.id, m.name, m.address, u.email, u.role from market_sellers m left join users u on u.id = m.owner_id order by u.email is not null, m.id;
--- market packages waiting at a seller without an owner
-select o.id, o.title, o.placed_at from service_orders o left join market_sellers m on m.id = o.seller_id where o.svc = 'market' and o.status = 'placed' and m.owner_id is null;
-select email, display_name, role from users where role <> 'customer' order by role, email;
+-- everyone who is an admin
+select email, display_name from users where role = 'admin' order by email;
 
 -- take it back
-begin;
-update stores set owner_id = null where owner_id = (select id from users where email = 'person@example.com');
-update market_sellers set owner_id = null where owner_id = (select id from users where email = 'person@example.com');
-update users set role = 'customer' where email = 'person@example.com';
-commit;
+update users set role = 'customer' where email = 'person@example.com' and role = 'admin';
 ```
 
-An account has one role, a store or market seller one owner; a person may own several. The role counts from the next request, without signing in again. Orders of a store without an owner stay `placed`, because nobody can accept them, and the customer can only cancel. Before V8 reaches the live site, decide who owns `x-swipe`, `w-erikli`, `w-hayat`, `w-sirma` and `c-flora`, and run this right after the release. Before V9 reaches it, do the same for the five market sellers and check their addresses. Before taking a courier's role back, let them deliver or give back their packages.
+It counts from the next request. Everything else is done at `/admin/`: approve sellers and couriers, give stores and market sellers an owner. An account has one role, a store or market seller one owner; a person may own several.
+
+Orders of a store without an owner stay `placed`, because nobody can accept them, and the customer can only cancel. So after a release that brings new stores or sellers, look at Stores first. The address a courier collects at for a market seller still has no screen (V9 filled in examples):
+
+```sql
+update market_sellers set address = 'Street 1, District' where id = 'nw';
+```
 
 ## Data model
 
-`users` · `app_state` · `accounts` (MAIN, INVEST, VAULT per currency) · `ledger_entries` (amount and balance after, every movement) · `service_configs`, `stores`, `market_sellers`, `items` · `service_orders`, `service_order_lines`, `order_events` · `bills` · `transfers` · `fx_trades` · `instruments` · `invest_orders` · `positions`.
+`users` · `app_state` · `accounts` (MAIN, INVEST, VAULT per currency) · `ledger_entries` (amount and balance after, every movement) · `service_configs`, `stores`, `market_sellers`, `items` · `service_orders`, `service_order_lines`, `order_events` · `role_applications`, `admin_actions` · `bills` · `transfers` · `fx_trades` · `instruments` · `invest_orders` · `positions`.
 
 ## Still sample or simulated
 
@@ -179,4 +175,4 @@ An account has one role, a store or market seller one owner; a person may own se
 ## Next
 
 1. Native screens in the Expo app against the same API.
-2. A screen to give roles and stores; push notifications.
+2. Push notifications, also for a decided application.

@@ -1,5 +1,5 @@
 
-/* ───── seller and courier panels ───── */
+/* ───── seller, courier and admin panels ───── */
 .sheet .sheetx{position:absolute;top:8px;right:12px}
 .sheet h2:first-of-type{padding-right:44px}
 .stack{display:grid;gap:8px;margin-top:12px}
@@ -34,6 +34,7 @@
 .acts .btn{flex:1}
 .acts .wait{margin:0;font-size:14px;color:var(--mute)}
 .tabbar .cnt{font-size:11px}
+.tabbar button>span{white-space:nowrap}
 /* On a computer the lists stand side by side and the menu moves to the top: wider than the 440px frame on purpose. */
 @media(min-width:900px){
 .app:has(.tabbar:not([hidden])){max-width:1280px;display:flex;flex-direction:column}
@@ -54,3 +55,12 @@
 .order p.lnote{margin:0 0 12px}
 .order .risk{font-size:14px;margin:12px 0 0}
 .order .kv dd a{color:inherit;display:inline-flex;align-items:center;min-height:44px;margin:-12px 0}
+.risk[hidden]{display:none}
+.head{margin:0 0 8px}
+.head .find{display:flex;gap:8px}
+.head .find .inp{min-width:0}
+.head .find .btn{flex:none}
+.head .found{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;justify-content:space-between;overflow-wrap:anywhere}
+.head .found .body{margin:0}
+.sheet select.inp{appearance:auto;-webkit-appearance:auto}
+@media(min-width:900px){.cols:not(.board) .head{grid-column:1/-1;max-width:560px}}

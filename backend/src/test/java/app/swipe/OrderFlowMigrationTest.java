@@ -11,7 +11,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 
-/** V7 and V8 on a database that already has orders. Works in a schema of its own inside swipe_test and removes it. */
+/** V7 to V10 on a database that already has orders. Works in a schema of its own inside swipe_test and removes it. */
 @SpringBootTest
 @ActiveProfiles("test")
 class OrderFlowMigrationTest {
@@ -148,6 +148,24 @@ class OrderFlowMigrationTest {
       assertEquals(0, db.sql("select count(*) from v7_check.items i join v7_check.stores s on s.id = i.store_id where s.svc = 'market' and i.seller is null").query(Long.class).single());
       org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
           () -> db.sql("update v7_check.service_orders set status = 'accepted' where id = 'R-1'").update());
+    } finally {
+      db.sql("drop schema if exists v7_check cascade").update();
+    }
+  }
+
+  @Test
+  void v10AddsTheAdminRoleAndMakesNobodyAnAdmin() {
+    to("9").clean();
+    try {
+      to("9").migrate();
+      for (String r : new String[] {"customer", "seller", "courier"}) db.sql("insert into v7_check.users (id, role) values (?, ?)").params(UUID.randomUUID(), r).update();
+      String admin = "update v7_check.users set role = 'admin' where role = 'customer'", roles = "select string_agg(role, ',' order by role) from v7_check.users";
+      org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> db.sql(admin).update());
+      to("10").migrate();
+      assertEquals("courier,customer,seller", db.sql(roles).query(String.class).single());
+      assertEquals(1, db.sql(admin).update());
+      org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+          () -> db.sql("update v7_check.users set role = 'boss'").update());
     } finally {
       db.sql("drop schema if exists v7_check cascade").update();
     }

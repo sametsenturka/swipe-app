@@ -3,6 +3,7 @@ package app.swipe.services;
 import app.swipe.common.ApiException;
 import app.swipe.ledger.Ledger;
 import app.swipe.ledger.Ledger.Posting;
+import app.swipe.security.Roles;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -38,12 +39,14 @@ public class StoreOrders {
   private final Ledger ledger;
   private final OrderEvents events;
   private final ObjectMapper json;
+  private final Roles roles;
 
-  public StoreOrders(JdbcClient db, Ledger ledger, OrderEvents events, ObjectMapper json) {
+  public StoreOrders(JdbcClient db, Ledger ledger, OrderEvents events, ObjectMapper json, Roles roles) {
     this.db = db;
     this.ledger = ledger;
     this.events = events;
     this.json = json;
+    this.roles = roles;
   }
 
   static boolean handles(String svc) { return SERVICES.contains(svc); }
@@ -142,6 +145,7 @@ public class StoreOrders {
 
   @Transactional
   public Map<String, Object> claim(UUID courier, UUID ref) {
+    roles.hold(courier, Roles.COURIER); // the role may be taken back at this moment
     Order o = lock(ref);
     if (!"delivery".equals(o.mode)) throw notFound();
     if (o.courier != null && !o.courier.equals(courier)) throw ApiException.conflict("already_taken", "Another courier has taken this package.");

@@ -53,9 +53,9 @@ page invest-src/inv-shell.html 'SwipeCrypto' inv /crypto/ crypto invest
 ( echo '{'; cat account-src/account.js; echo '}' ) > $OUT/account/app.js
 page services-src/shell.html 'swipe account' account /account/
 
-# seller and courier panels: the services shell without api.js, so they stay out of the customer's session
-mkdir -p $OUT/seller $OUT/courier
-for p in seller courier; do
+# seller, courier and admin panels: the services shell without api.js, so they stay out of the customer's session
+mkdir -p $OUT/seller $OUT/courier $OUT/admin
+for p in seller courier admin; do
   ( echo '{'; cat panel-src/panel.js panel-src/$p.js; echo '}' ) > $OUT/$p/app.js
   python3 -I - $p "$OUT/$p/index.html" <<'PY'
 import sys, re
@@ -72,6 +72,6 @@ done
 # super app home
 cp swipe-home.html $OUT/index.html
 
-for f in services finance invest account seller courier; do node --check $OUT/$f/app.js; done
+for f in services finance invest account seller courier admin; do node --check $OUT/$f/app.js; done
 node --check $OUT/js/api.js && node --check $OUT/js/orders.js
 echo "built into $OUT"

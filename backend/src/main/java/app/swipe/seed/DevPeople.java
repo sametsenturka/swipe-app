@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Two sellers and two couriers to try the order flow with on your own machine. Two locks keep them off the live
+ * Two sellers, two couriers and an admin to try the order flow and the panels with on your own machine. Two locks keep them off the live
  * site, as the password is in this file: the class only exists in the "dev" profile, and it does nothing unless the
  * database is on this machine. An email that is already in use is left as it is;
  * stores without an owner go to the first local seller on every start, also when the account was there before. The market's
@@ -26,7 +26,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class DevPeople implements ApplicationRunner {
   static final String PASSWORD = "swipe-local-dev";
   private static final String[][] PEOPLE = {{"seller@example.com", "Dev Seller", "seller"}, {"seller2@example.com", "Dev Seller 2", "seller"},
-      {"courier1@example.com", "Dev Courier 1", "courier"}, {"courier2@example.com", "Dev Courier 2", "courier"}};
+      {"courier1@example.com", "Dev Courier 1", "courier"}, {"courier2@example.com", "Dev Courier 2", "courier"},
+      {"admin@example.com", "Dev Admin", "admin"}};
   private static final Pattern LOCAL = Pattern.compile("jdbc:postgresql://(localhost|127\\.0\\.0\\.1|\\[::1])(:\\d+)?/[^?]*(\\?.*)?");
 
   private final JdbcClient db;
@@ -48,8 +49,8 @@ public class DevPeople implements ApplicationRunner {
     String url;
     try (Connection c = source.getConnection()) { url = c.getMetaData().getURL(); }
     int made = make(url);
-    System.out.println(made < 0 ? "dev: the database is not on this machine, no seller or courier accounts made"
-        : "dev: " + made + " new seller and courier accounts (see DevPeople)");
+    System.out.println(made < 0 ? "dev: the database is not on this machine, no seller, courier or admin accounts made"
+        : "dev: " + made + " new seller, courier and admin accounts (see DevPeople)");
   }
 
   /** Returns how many accounts were made, or -1 when the database is somewhere else. */
