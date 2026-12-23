@@ -24,6 +24,8 @@ public class ServicesController {
 
   public record Refund(String kind, List<String> lines) {}
 
+  public record Address(String address) {}
+
   public record RideChange(String to, BigDecimal tip) {}
 
   public record Plus(boolean on) {}
@@ -59,6 +61,9 @@ public class ServicesController {
 
   @PostMapping("/api/services/orders/{id}/refund")
   public Map<String, Object> refund(@PathVariable String id, @RequestBody Refund r) { return orders.refund(Me.id(), id, r.kind(), r.lines()); }
+
+  @PostMapping("/api/services/orders/{id}/address")
+  public Map<String, Object> address(@PathVariable String id, @RequestBody Address a) { return orders.changeAddress(Me.id(), id, a.address()); }
 
   @PostMapping("/api/services/rides/{id}/change")
   public Map<String, Object> rideChange(@PathVariable String id, @RequestBody RideChange c) { return orders.rideChange(Me.id(), id, c.to(), c.tip()); }

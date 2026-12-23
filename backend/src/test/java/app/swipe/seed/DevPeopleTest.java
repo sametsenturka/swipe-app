@@ -41,7 +41,28 @@ class DevPeopleTest {
     assertEquals(3, people.make("jdbc:postgresql://localhost:5432/swipe"));
     assertEquals(0, people.make("jdbc:postgresql://localhost:5432/swipe"), "a second start adds nobody");
     assertEquals(2, db.sql("select count(*) from users where role = 'courier'").query(Long.class).single());
-    assertEquals(2, db.sql("select count(*) from stores s join users u on u.id = s.owner_id where u.role = 'seller'").query(Long.class).single());
+    assertEquals(7, db.sql("select count(*) from stores s join users u on u.id = s.owner_id where u.role = 'seller'").query(Long.class).single());
+  }
+
+  /** The accounts were made before the other stores had an owner. */
+  @Test
+  void aLaterStartGivesTheSellerTheStoresWithoutAnOwner() {
+    flyway.clean();
+    flyway.migrate();
+    DevPeople people = new DevPeople(db, source, tx, passwords, onboarding);
+    String here = "jdbc:postgresql://localhost:5432/swipe", owned = "select string_agg(s.id, ',' order by s.id) from stores s join users u on u.id = s.owner_id where u.email = 'seller@example.com'";
+    people.make(here);
+    db.sql("update stores set owner_id = null where id in ('x-swipe', 'c-flora') or id like 'w-%'").update();
+    db.sql("update stores set owner_id = (select id from users where email = 'courier1@example.com') where id = 'w-hayat'").update();
+    assertEquals(-1, people.make("jdbc:postgresql://db.example.com/swipe"));
+    assertEquals("b-burger,b-doner", db.sql(owned).query(String.class).single(), "nothing happens on another machine's database");
+    assertEquals(0, people.make(here));
+    assertEquals("b-burger,b-doner,c-flora,w-erikli,w-sirma,x-swipe", db.sql(owned).query(String.class).single(), "a store with an owner keeps them");
+    // the email belongs to someone who is not a seller: they get no stores
+    db.sql("update stores set owner_id = null").update();
+    db.sql("update users set role = 'customer' where email = 'seller@example.com'").update();
+    people.make(here);
+    assertEquals(0, db.sql("select count(*) from stores where owner_id is not null").query(Long.class).single());
   }
 
   @Test

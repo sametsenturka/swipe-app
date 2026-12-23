@@ -15,9 +15,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * A seller and two couriers to try the food order flow with on your own machine. Two locks keep them off the live
+ * A seller and two couriers to try the order flow with on your own machine. Two locks keep them off the live
  * site, as the password is in this file: the class only exists in the "dev" profile, and it does nothing unless the
- * database is on this machine. An email that is already in use is left as it is.
+ * database is on this machine. An email that is already in use is left as it is;
+ * stores without an owner go to the local seller on every start, also when the account was there before.
  */
 @Component
 @Profile("dev & !seed")
@@ -61,11 +62,11 @@ public class DevPeople implements ApplicationRunner {
         db.sql("insert into users (id, email, password_hash, display_name, guest, role) values (?, ?, ?, ?, false, ?)")
             .params(id, p[0], passwords.encode(PASSWORD), p[1], p[2]).update();
         onboarding.open(id);
-        if ("seller".equals(p[2])) {
-          db.sql("update stores set owner_id = ? where id in ('b-burger', 'b-doner') and owner_id is null").param(id).update();
-        }
         made++;
       }
+      db.sql("""
+          update stores set owner_id = (select id from users where email = ? and role = 'seller')
+          where owner_id is null and (id in ('b-burger', 'b-doner', 'x-swipe', 'c-flora') or id like 'w-%')""").param(PEOPLE[0][0]).update();
       return made;
     });
   }

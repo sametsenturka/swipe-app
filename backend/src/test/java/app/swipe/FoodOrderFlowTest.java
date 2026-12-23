@@ -29,105 +29,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** The food order flow over HTTP against a real Postgres (swipe_test): customer, seller and couriers. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("test")
-class FoodOrderFlowTest {
-  static final double START = 12480.50, TOTAL = 488; // 385 + 65 fries + 29 delivery + 9 service
-
-  @LocalServerPort int port;
-  @Autowired ObjectMapper json;
-  @Autowired JdbcClient db;
-  final HttpClient http = HttpClient.newHttpClient();
-  int no = 100;
-  User customer, seller, otherSeller, courier, courier2;
-
-  record Res(int status, JsonNode body) {}
-
-  record User(UUID id, String token) {}
-
-  @BeforeAll
-  static void cleanDb(@Autowired Flyway flyway) {
-    flyway.clean();
-    flyway.migrate();
-  }
-
-  @BeforeEach
-  void people() throws Exception {
-    customer = user("customer"); seller = user("seller"); otherSeller = user("seller"); courier = user("courier"); courier2 = user("courier");
-    own("b-burger", seller);
-    own("b-doner", otherSeller);
-  }
-
-  User user(String role) throws Exception {
-    JsonNode b = call(null, "POST", "/api/auth/guest", null).body();
-    User u = new User(UUID.fromString(b.path("user").path("id").asString()), b.path("token").asString());
-    db.sql("update users set role = ? where id = ?").params(role, u.id()).update();
-    return u;
-  }
-
-  void own(String store, User u) { db.sql("update stores set owner_id = ? where id = ?").params(u.id(), store).update(); }
-
-  Res call(User u, String method, String path, Object body) throws Exception {
-    var b = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).header("Content-Type", "application/json");
-    if (u != null) b.header("Authorization", "Bearer " + u.token());
-    b.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
-    HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
-    return new Res(r.statusCode(), r.body().isEmpty() ? json.createObjectNode() : json.readTree(r.body()));
-  }
-
-  Map<String, Object> burger(String mode, String pay) {
-    return new HashMap<>(Map.of("id", "F-" + (100000 + no++), "store", "b-burger", "mode", mode, "tip", 0, "pay", pay, "address", "Moda Caddesi 5, Kadıköy",
-        "lines", List.of(Map.of("k", "a", "item", "f1", "q", 1, "opts", Map.of("Side", "Fries"), "note", "no onions"))));
-  }
-
-  String place(Map<String, Object> order) throws Exception {
-    Res r = call(customer, "POST", "/api/services/orders", order);
-    assertEquals(200, r.status(), r.body().toString());
-    return r.body().path("ref").asString();
-  }
-
-  Res sell(User u, String ref, String action) throws Exception {
-    return call(u, "POST", "/api/seller/orders/" + ref + "/" + action, "reject".equals(action) ? Map.of("reason", "Out of buns") : null);
-  }
-
-  Res carry(User u, String ref, String action) throws Exception { return call(u, "POST", "/api/courier/orders/" + ref + "/" + action, null); }
-
-  String readyPackage() throws Exception {
-    String ref = place(burger("delivery", "balance"));
-    ok("accepted", sell(seller, ref, "accept"));
-    ok("ready", sell(seller, ref, "ready"));
-    return ref;
-  }
-
-  static void ok(String status, Res r) {
-    assertEquals(200, r.status(), r.body().toString());
-    assertEquals(status, r.body().path("status").asString());
-  }
-
-  static void refused(int status, Res r) { assertEquals(status, r.status(), r.body().toString()); }
-
-  double balance() throws Exception { return call(customer, "GET", "/api/wallet", null).body().path("main").path("TRY").asDouble(); }
-
-  String status(String ref) { return db.sql("select status from service_orders where ref = ?::uuid").param(ref).query(String.class).single(); }
-
-  List<String> history(String ref) {
-    return db.sql("select actor_role || ' ' || to_status from order_events where order_ref = ?::uuid order by id").param(ref).query(String.class).list();
-  }
-
-  static JsonNode find(JsonNode list, String ref) {
-    for (JsonNode o : list) if (o.path("ref").asString().equals(ref)) return o;
-    return null;
-  }
-
-  /** Starts both calls at the same moment and returns their answers. */
-  List<Res> together(Callable<Res> a, Callable<Res> b) throws Exception {
-    CyclicBarrier go = new CyclicBarrier(2);
-    try (var pool = Executors.newFixedThreadPool(2)) {
-      var x = pool.submit(() -> { go.await(); return a.call(); });
-      var y = pool.submit(() -> { go.await(); return b.call(); });
-      return List.of(x.get(), y.get());
-    }
-  }
+class FoodOrderFlowTest extends OrderFlowBase {
+  static final double TOTAL = 488; // 385 + 65 fries + 29 delivery + 9 service
 
   // ── the flow ──
 
@@ -218,7 +121,7 @@ class FoodOrderFlowTest {
     db.sql("update users set display_name = 'Zerrin Gizli' where id = ?").param(customer.id()).update();
     String ref = readyPackage();
     JsonNode open = find(call(courier, "GET", "/api/courier/orders/available", null).body(), ref);
-    assertEquals(java.util.Set.of("ref", "store", "title", "storeAddress", "status", "items", "placedAt"), new java.util.HashSet<>(open.propertyNames()));
+    assertEquals(java.util.Set.of("ref", "svc", "store", "title", "storeAddress", "status", "items", "checkId", "placedAt"), new java.util.HashSet<>(open.propertyNames()));
     Res mine = carry(courier, ref, "claim");
     assertEquals("Zerrin Gizli", mine.body().path("customer").asString());
     assertEquals("Moda Caddesi 5, Kadıköy", mine.body().path("address").asString());
@@ -279,10 +182,10 @@ class FoodOrderFlowTest {
     Res r = call(customer, "POST", "/api/services/orders/" + order.get("id") + "/refund", Map.of("kind", "missing", "lines", List.of("a")));
     assertEquals(450, r.body().path("refunded").asDouble(), 0.001);
     assertEquals(START - TOTAL + 450, balance(), 0.001);
-    // the others have no real status, so help stays open to them
-    var water = basket("water", "W-000021");
-    place(water);
-    assertEquals(200, call(customer, "POST", "/api/services/orders/W-000021/refund", Map.of("kind", "missing", "lines", List.of("a"))).status());
+    // market has no real status, so help stays open to it
+    var market = basket("market", "M-000021");
+    place(market);
+    assertEquals(200, call(customer, "POST", "/api/services/orders/M-000021/refund", Map.of("kind", "missing", "lines", List.of("a"))).status());
   }
 
   void noRefundYet(Map<String, Object> order) throws Exception {
@@ -327,13 +230,6 @@ class FoodOrderFlowTest {
     db.sql("update service_orders set status = 'delivered' where ref = ?::uuid").param(ref).update();
     db.sql("insert into order_events (order_ref, from_status, to_status, actor_role, note) values (?::uuid, 'placed', 'delivered', 'system', 'Placed before the order flow')").param(ref).update();
     assertTrue(seen(order, ref).path("deliveredAt").isNull());
-  }
-
-  /** The list and the single order say the same. */
-  JsonNode seen(Map<String, Object> order, String ref) throws Exception {
-    JsonNode one = call(customer, "GET", "/api/services/orders/" + order.get("id"), null).body();
-    assertEquals(find(call(customer, "GET", "/api/services/orders", null).body(), ref), one);
-    return one;
   }
 
   @Test
@@ -424,12 +320,12 @@ class FoodOrderFlowTest {
   }
 
   @Test
-  void otherServicesStayAsTheyWere() throws Exception {
-    var row = db.sql("select i.id, i.store_id from items i join stores s on s.id = i.store_id where s.svc = 'water' and not i.sold_out and s.closed is null order by i.price desc limit 1")
+  void marketStaysAsItWas() throws Exception {
+    var row = db.sql("select i.id, i.store_id from items i join stores s on s.id = i.store_id where s.svc = 'market' and not i.sold_out and s.closed is null order by i.price desc limit 1")
         .query((rs, i) -> new String[] {rs.getString(1), rs.getString(2)}).single();
     own(row[1], seller);
     List<String> ids = new ArrayList<>();
-    for (String id : List.of("W-000001", "W-000002")) {
+    for (String id : List.of("M-000001", "M-000002")) {
       Res r = call(customer, "POST", "/api/services/orders", Map.of("id", id, "store", row[1], "mode", "delivery", "tip", 0, "pay", "card",
           "lines", List.of(Map.of("k", "a", "item", row[0], "q", 1))));
       assertEquals(200, r.status(), r.body().toString());
@@ -438,34 +334,18 @@ class FoodOrderFlowTest {
     refused(404, sell(seller, ids.get(0), "accept"));
     assertEquals(null, find(call(seller, "GET", "/api/seller/orders", null).body(), ids.get(0)));
     assertEquals(List.of(), history(ids.get(0)));
-    assertEquals(200, call(customer, "POST", "/api/services/orders/W-000001/cancel", null).status());
+    assertEquals(200, call(customer, "POST", "/api/services/orders/M-000001/cancel", null).status());
     db.sql("update service_orders set placed_at = now() - interval '1 minute' where ref = ?::uuid").param(ids.get(1)).update();
-    refused(409, call(customer, "POST", "/api/services/orders/W-000002/cancel", null)); // still timed
+    refused(409, call(customer, "POST", "/api/services/orders/M-000002/cancel", null)); // still timed
     org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
         () -> db.sql("update service_orders set status = 'accepted' where ref = ?::uuid").param(ids.get(1)).update());
   }
 
-  // ── the timed rules of the other services ──
-
-  /** An open store of this service and an item that meets its minimum. */
-  Map<String, Object> basket(String svc, String id) {
-    var row = db.sql("""
-        select i.id, i.store_id from items i join stores s on s.id = i.store_id
-        where s.svc = ? and not i.sold_out and s.closed is null and i.price >= coalesce(s.min, 0) and i.price < 3000 order by i.id limit 1""")
-        .param(svc).query((rs, i) -> new String[] {rs.getString(1), rs.getString(2)}).single();
-    return new HashMap<>(Map.of("id", id, "store", row[1], "mode", "delivery", "tip", 0, "pay", "balance",
-        "lines", List.of(Map.of("k", "a", "item", row[0], "q", 1))));
-  }
-
-  void age(String id, long ms) {
-    db.sql("update service_orders set placed_at = now() - make_interval(secs => ?) where user_id = ? and id = ?").params(ms / 1000.0, customer.id(), id).update();
-  }
-
-  Res cancel(String id) throws Exception { return call(customer, "POST", "/api/services/orders/" + id + "/cancel", null); }
+  // ── the timed rules of market and rides ──
 
   @Test
-  void marketExpressAndFlowersCancelOnlyInTheFirstStage() throws Exception {
-    for (var e : Map.of("market", "M", "express", "X", "flowers", "C").entrySet()) {
+  void marketCancelsOnlyInTheFirstStage() throws Exception {
+    for (var e : Map.of("market", "M").entrySet()) {
       String svc = e.getKey(), early = e.getValue() + "-000001", late = e.getValue() + "-000002", planned = e.getValue() + "-000003";
       long stage = db.sql("select stage_ms from service_configs where svc = ?").param(svc).query(Long.class).single();
       double before = balance();

@@ -189,6 +189,7 @@ a{color:inherit}
 </div>
 
 <script src="/js/api.js"></script>
+<script src="/js/orders.js"></script>
 <script>API.gated = API.gate()</script>
 <script>
 {
@@ -212,8 +213,9 @@ $('svc').innerHTML=SVC.map(s=>`<button type="button" class="tile" data-open="swi
 /* live order: the newest order still on its way, with the same stages and timing as its tracking page.
    Read from this device's copy of the services app, or the account's copy on the server when that is newer.
    A finished order stays as delivered for two minutes; with no order the greeting shows.
-   Food goes by its real status instead: the server's list, or the one last saved with the order (o.srv). Orders the
-   server does not know keep the timer. A rejected order comes first, for two minutes after it was first seen (o.rejAt). */
+   Food, express, water and flowers go by their real status instead: the server's list, or the one last saved with the order
+   (o.srv). Orders the server does not know keep the timer. One that was rejected or not delivered comes first, for two minutes
+   after it was first seen (o.rejAt). */
 const STG={express:['Order received|Received','Packed','On the way','Delivered'],food:['Order sent|Sent','Preparing','On the way','Delivered'],
 flowers:['Order received|Received','Being arranged|Arranging','On the way','Delivered'],water:['Order sent|Sent','On the way','Delivered'],
 market:['Order confirmed|Confirmed','Preparing','Shipped','Out for delivery|Out today','Delivered'],
@@ -229,34 +231,32 @@ const saveSvc=change=>{const doc=svcDoc()||{},rev=Math.max(+lsGet('swipe.rev.svc
 try{localStorage.setItem('swipe.svc',JSON.stringify(doc));localStorage.setItem('swipe.rev.svc',String(rev))}catch(e){}
 const h=auth();if(h)fetch('/api/state/svc',{method:'PUT',keepalive:true,headers:{...h,'Content-Type':'application/json'},body:JSON.stringify({doc,rev})}).catch(()=>{})};
 let real={},asking=false;
-const srv=o=>o.svc==='food'&&(real[o.id]||o.srv)||null;
+const srv=o=>ORDERS.has(o.svc)&&(real[o.id]||o.srv)||null;
 const PICK=['Order sent|Sent','Preparing','Ready to collect|Ready','Picked up'];
-const dayNo=t=>Math.floor((t+3*3600e3)/864e5);
-const slot=o=>{const [d,h]=String(o.sched).split('-');if(!/^\d+$/.test(d)||!/^\d+$/.test(h))return String(o.sched);
-const off=dayNo(o.at)+ +d-dayNo(Date.now());return (off===0?'today':off===1?'tomorrow':new Date((dayNo(o.at)+ +d)*864e5).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'long',timeZone:'UTC'}))+' '+h+':00–'+(+h+1)+':00'};
-/* {o, st, done, keep, part (0–1), min, names, head} of a food order with a real status */
-const food=(o,s,now)=>{const pick=o.mode==='pickup',st={placed:0,accepted:1,ready:pick?2:1,picked_up:2,delivered:3}[s.status]??-1,rej=s.status==='rejected',done=st===3||rej,names=rej?[]:pick?PICK:STG.food;
-return{o,st,rej,done,names,part:Math.max(rej?0:.04,st/3),keep:rej?now-(o.rejAt||0)<LATE:st>=0&&!(o.sched&&st===0)&&(!done||!!s.deliveredAt&&now-new Date(s.deliveredAt)<LATE),
-min:done||o.sched||pick&&st===2?0:Math.max(0,Math.ceil((o.etaMin||0)-(now-o.at)/60000)),head:rej?'Rejected':o.sched&&s.status==='accepted'?'Accepted for '+slot(o):null}};
+const slot=o=>ORDERS.when(o.svc,o.at,o.sched,Date.now())??String(o.sched);
+/* {o, st, done, keep, part (0–1), min, names, head} of an order with a real status; bad: it ended without arriving */
+const live=(o,s,now)=>{const pick=o.mode==='pickup',all=pick?PICK:STG[o.svc],last=all.length-1,st=ORDERS.step(o.svc,o.mode,s.status),bad=ORDERS.failed(s.status),done=st===last||bad,names=bad?[]:all;
+return{o,st,bad,done,names,part:Math.max(bad?0:.04,st/last),keep:bad?now-(o.rejAt||0)<LATE:st>=0&&!(o.sched&&s.status==='placed')&&(!done||!!s.deliveredAt&&now-new Date(s.deliveredAt)<LATE),
+min:done||o.sched||pick&&st===2?0:Math.max(0,Math.ceil((o.etaMin||0)-(now-o.at)/60000)),head:bad?ORDERS.failedHead(s.status):o.sched&&s.status==='accepted'?'Accepted for '+slot(o):null}};
 const timed=(o,now)=>{const names=STG[o.svc],n=names.length-1,ms=o.stageMs||18000,past=now-o.at,end=n*ms,st=Math.min(n,Math.floor(past/ms));
 return{o,st,done:past>=end,names,part:past/end,keep:!o.sched&&past<end+LATE,min:past<end&&o.etaMin&&o.svc!=='market'&&o.svc!=='ride'?Math.max(1,Math.round(o.etaMin*(end-past)/end)):0,head:st<0?'Finding your driver':null}};
 /* the services app writes the same note with the same id, so there is one per order whoever sees it first; waits for the account's copy */
-const tellRejected=()=>{const isNew=o=>o.svc==='food'&&(real[o.id]||{}).status==='rejected'&&(o.srv||{}).status!=='rejected';
+const tellFailed=()=>{const isNew=o=>{const r=real[o.id];return !!r&&r.svc===o.svc&&ORDERS.failed(r.status)&&(o.srv||{}).status!==r.status};
 if(!cloud||!orders().some(isNew))return;
-saveSvc(d=>{d.inbox=d.inbox||[];d.orders.filter(isNew).forEach(o=>{const r=real[o.id],id='rej-'+o.id;o.rejAt=Date.now();
-o.srv={status:r.status,reason:r.reason,courier:r.courier,deliveredAt:null,refunded:+r.refunded||0};
-if(!d.inbox.some(n=>n.id===id))d.inbox.unshift({id,t:'Food: order rejected',d:o.title+' · see why and where your money is',go:'track/'+o.id,read:false})})});paintMe()};
-const askFood=()=>{const h=auth();if(!h||asking)return;asking=true;getJ('/api/services/orders',h).then(L=>{if(Array.isArray(L)){real=Object.fromEntries(L.filter(x=>x.svc==='food').map(x=>[x.id,x]));tellRejected();paintLive();paintAgain()}}).finally(()=>{asking=false})};
+saveSvc(d=>{d.inbox=d.inbox||[];d.orders.filter(isNew).forEach(o=>{const r=real[o.id],n=ORDERS.failedNote(o,r.status);o.rejAt=Date.now();
+o.srv={status:r.status,reason:r.reason,courier:r.courier,deliveredAt:null,refunded:+r.refunded||0,out:r.out,empties:r.empties,address:r.address};
+if(!d.inbox.some(x=>x.id===n.id))d.inbox.unshift(n)})});paintMe()};
+const askReal=()=>{const h=auth();if(!h||asking)return;asking=true;getJ('/api/services/orders',h).then(L=>{if(Array.isArray(L)){real=Object.fromEntries(L.filter(x=>ORDERS.has(x.svc)).map(x=>[x.id,x]));tellFailed();paintLive();paintAgain()}}).finally(()=>{asking=false})};
 const paintLive=()=>{const now=Date.now();
-const act=orders().filter(o=>STG[o.svc]&&o.status!=='cancelled').map(o=>srv(o)?food(o,srv(o),now):timed(o,now)).filter(x=>x.keep);
-const run=act.filter(x=>!x.done),rej=act.filter(x=>x.rej),x=(rej.length?rej:run.length?run:act).sort((a,b)=>b.o.at-a.o.at)[0],more=run.length-(x&&!x.done?1:0);
+const act=orders().filter(o=>STG[o.svc]&&o.status!=='cancelled').map(o=>srv(o)?live(o,srv(o),now):timed(o,now)).filter(x=>x.keep);
+const run=act.filter(x=>!x.done),bad=act.filter(x=>x.bad),x=(bad.length?bad:run.length?run:act).sort((a,b)=>b.o.at-a.o.at)[0],more=run.length-(x&&!x.done?1:0);
 $('band').toggleAttribute('data-live',!!x);if(!x)return;
 const {o,st,min,part}=x,names=x.names.map(t=>t.split('|'));
 const set=(id,t)=>{if($(id).textContent!==t)$(id).textContent=t};
 set('lvT',(o.title||'Your order')+(more>0?' · '+more+' more on the way':''));
 set('lvS',x.head||names[st][0]);
 $('lvE').hidden=!min;if(min)set('lvN',String(min));
-$('lvP').style.width=(x.rej?0:Math.max(4,Math.min(100,part*100)))+'%';
+$('lvP').style.width=(x.bad?0:Math.max(4,Math.min(100,part*100)))+'%';
 const steps=names.map((t,i)=>'<span'+(i===st?' class="on"':'')+'>'+(t[1]||t[0])+'</span>').join('');if($('lvL').innerHTML!==steps)$('lvL').innerHTML=steps;
 TO['Opening order tracking']=SV+'track/'+encodeURIComponent(o.id)};
 /* order again: the last three finished orders, one per store or ride; opens the order, where it can be repeated */
@@ -295,7 +295,7 @@ const paintAll=()=>{paintLive();paintAgain();paintMe();paintCat()};
 const getJ=(u,headers)=>fetch(u,headers?{headers}:undefined).then(r=>r.ok?r.json():null).catch(()=>null);
 const pull=()=>{if(!/^http/.test(location.protocol))return;const h=auth();
 if(!cat)getJ('/api/catalog/services').then(j=>{if(j){cat=j;paintCat()}});
-if(h){askFood();Promise.all([getJ('/api/state/svc',h),getJ('/api/state/fin',h)]).then(([s,f])=>{if(s)cloud=s;if(f)fin=f;tellRejected();paintAll()})}};
+if(h){askReal();Promise.all([getJ('/api/state/svc',h),getJ('/api/state/fin',h)]).then(([s,f])=>{if(s)cloud=s;if(f)fin=f;tellFailed();paintAll()})}};
 const wake=()=>{if(!document.hidden){paintAll();pull()}};
 
 /* carousel */
@@ -336,7 +336,7 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g
 const m=e.target.closest('[data-msg]');if(m){if(TO[m.dataset.msg])launch(m.dataset.msg,m.dataset.msg.replace(/^Opening /,''));else say(m.dataset.msg)}});
 /* started last: the card's link lives in TO above */
 wake();setInterval(()=>{if(!document.hidden){paintLive();paintAgain()}},1000);
-setInterval(()=>{if(!document.hidden&&orders().some(o=>srv(o)&&o.status!=='cancelled'&&!['delivered','rejected','cancelled'].includes(srv(o).status)))askFood()},15000);
+setInterval(()=>{if(!document.hidden&&orders().some(o=>srv(o)&&o.status!=='cancelled'&&!ORDERS.ended(srv(o).status)))askReal()},15000);
 document.addEventListener('visibilitychange',wake);addEventListener('pageshow',e=>{if(e.persisted)wake()});
 }
 </script>

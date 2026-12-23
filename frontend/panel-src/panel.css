@@ -49,3 +49,8 @@
 .sheet .grab{display:none}
 .sheet h2:first-of-type{margin-top:12px}
 }
+.lines .out b,.lines .out .q{text-decoration:line-through;color:var(--mute)}
+.lines .btn.small{display:block;min-height:44px;padding:0 14px;font-size:14px;margin-top:6px}
+.order p.lnote{margin:0 0 12px}
+.order .risk{font-size:14px;margin:12px 0 0}
+.order .kv dd a{color:inherit;display:inline-flex;align-items:center;min-height:44px;margin:-12px 0}

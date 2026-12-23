@@ -293,7 +293,7 @@ final class SamplePerson {
       for (var g : it.opts()) {
         if (g.has("req") && !g.path("c").isEmpty()) opts.put(g.path("n").asString(), g.path("c").get(r.nextInt(g.path("c").size())).path(0).asString());
       }
-      lines.add(new Pricing.Line("k" + lines.size(), it.id(), 1, opts, ""));
+      lines.add(new Pricing.Line("k" + lines.size(), it.id(), 1, opts, "", null));
       sub += it.price().doubleValue();
     }
     String pay = r.nextInt(10) < 7 && affords(money(sub * 1.6 + 400)) ? "balance" : "card";
@@ -301,16 +301,15 @@ final class SamplePerson {
     BigDecimal tip = BigDecimal.valueOf(svc.equals("food") ? 20L * r.nextInt(3) : 0);
     Map<String, Object> home = addrs.get(0);
     Map<String, Object> extra = switch (svc) {
-      case "water" -> map("empties", 1);
+      case "water" -> map("empties", s.bottles.contains(lines.get(0).item()) ? 1 : 0);
       case "flowers" -> map("to", pick(FRIENDS), "ph", "0500 000 00 00", "ad", home.get("line") + ", " + home.get("area"), "msg", "Happy birthday!", "anon", false);
-      case "express" -> map("repl", 0);
       default -> map();
     };
     Map<String, Object> got = s.orders.place(id, new ServiceOrders.Place(oid, store, lines, "delivery", tip, null, pay, null, null, extra,
         "Home, " + home.get("line") + ", " + home.get("area")));
     BigDecimal back = BigDecimal.ZERO;
     if (cancel) cancel(oid);
-    if (svc.equals("food")) history(at, oid, cancel); // before the refund: help is only there for delivered food
+    if (!svc.equals("market")) history(at, oid, cancel); // before the refund: help is only there for delivered orders
     if (refund && !cancel) back = new BigDecimal(String.valueOf(s.orders.refund(id, oid, "missing", List.of("k0")).get("refunded")));
     s.db.sql("update service_orders set placed_at = ? where user_id = ? and id = ?").params(Timestamp.from(at), id, oid).update();
     double total = ((Number) got.get("total")).doubleValue();
@@ -318,14 +317,14 @@ final class SamplePerson {
     List<Map<String, Object>> shown = new ArrayList<>();
     for (Pricing.Line l : lines) shown.add(map("k", l.k(), "item", l.item(), "q", l.q(), "opts", l.opts(), "note", "", "repl", "best"));
     Map<String, Object> o = map("id", oid, "svc", svc, "store", store, "title", s.storeNames.get(store), "lines", shown, "sub", got.get("sub"), "del", got.get("delivery"),
-        "fees", got.get("fees"), "tip", tip, "promo", 0, "off", got.get("discount"), "total", total, "at", at.toEpochMilli(), "etaMin", 30, "mode", "delivery", "pay", pay,
+        "fees", got.get("fees"), "tip", tip, "promo", 0, "off", got.get("discount"), "deposit", got.get("deposit"), "total", total, "at", at.toEpochMilli(), "etaMin", 30, "mode", "delivery", "pay", pay,
         "sched", null, "addr", "Home, " + home.get("area"), "status", cancel ? "cancelled" : "placed", "extra", extra, "stageMs", 18000);
     if (back.signum() > 0) o.put("refund", back);
     if (!cancel && r.nextBoolean()) o.put("rated", true);
     svcOrders.add(o);
   }
 
-  /** Past food orders are over: without this they would wait in the seller's list for ever. */
+  /** Past orders are over: without this they would wait in the seller's list for ever. Market has no such list. */
   private void history(Instant at, String oid, boolean cancelled) {
     UUID ref = s.db.sql("select ref from service_orders where user_id = ? and id = ?").params(id, oid).query(UUID.class).single();
     s.db.sql("update order_events set created_at = ? where order_ref = ?").params(Timestamp.from(at), ref).update();

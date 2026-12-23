@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** The history of a food order: who moved it from which status to which, in the same transaction as the change. */
+/** The history of an order that a store and a courier move on: who moved it from which status to which, in the same transaction as the change. */
 @Component
 class OrderEvents {
   private final JdbcClient db;

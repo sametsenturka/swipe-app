@@ -42,7 +42,10 @@ public class ServiceOrders {
     this.json = json;
   }
 
-  /** address: where to deliver, for the courier. Optional, as the web app does not send it yet. */
+  /**
+   * address: where to deliver, for the courier; optional. extra: what only one service asks, water the empties and flowers
+   * the recipient (to, ph, ad), the card message (msg) and anon.
+   */
   public record Place(String id, String store, List<Pricing.Line> lines, String mode, BigDecimal tip, String promoCode,
                       String pay, String sched, BigDecimal total, Map<String, Object> extra, String address) {}
 
@@ -65,32 +68,37 @@ public class ServiceOrders {
       promo = new BigDecimal("50");
     }
     boolean plus = db.sql("select plus from users where id = ?").param(user).query(Boolean.class).single();
-    Pricing.Quote q = pricing.quote(cfg, st, p.lines(), mode, p.tip(), promo, plus);
+    Map<String, Object> extra = p.extra() == null ? Map.of() : p.extra();
+    int empties = "water".equals(st.svc()) ? empties(extra.get("empties")) : 0;
+    Gift gift = "flowers".equals(st.svc()) ? gift(extra) : new Gift(null, null, null, null, false);
+    Pricing.Quote q = pricing.quote(cfg, st, p.lines(), mode, p.tip(), promo, plus, empties);
     if (p.total() != null && q.total().subtract(p.total()).abs().compareTo(new BigDecimal("0.01")) > 0) {
       throw new ApiException(HttpStatus.CONFLICT, "price_changed", "pay",
           "Prices changed. The total is now " + Money.tl(q.total()) + ". Check your basket and try again.");
     }
     String pay = payMethod(p.pay(), cfg.payAtDoor());
-    String address = "delivery".equals(mode) ? text(p.address(), 300, "address", "The address") : null;
+    String address = !"delivery".equals(mode) ? null : gift.address != null ? gift.address : text(p.address(), 300, "address", "The address");
     UUID ref = db.sql("""
-        insert into service_orders (user_id, id, svc, store_id, title, mode, pay, subtotal, delivery, fees, tip, promo, discount, total, scheduled, stage_ms, extra, address)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?) returning ref""")
+        insert into service_orders (user_id, id, svc, store_id, title, mode, pay, subtotal, delivery, fees, tip, promo, discount, total, scheduled, stage_ms, extra, address,
+          deposit, empties, recipient_name, recipient_phone, card_message, anonymous)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?) returning ref""")
         .params(user, p.id(), st.svc(), st.id(), st.name(), mode, pay, q.sub(), q.delivery(), q.fees(), q.tip(), q.promo(), q.discount(), q.total(),
-            p.sched(), cfg.stageMs(), json.writeValueAsString(p.extra() == null ? Map.of() : p.extra()), address).query(UUID.class).single();
-    if ("food".equals(st.svc())) events.add(ref, null, "placed", user, "customer", null);
+            p.sched(), cfg.stageMs(), json.writeValueAsString(extra), address,
+            q.deposit(), empties, gift.name, gift.phone, gift.message, gift.anonymous).query(UUID.class).single();
+    if (StoreOrders.handles(st.svc())) events.add(ref, null, "placed", user, "customer", null);
     int n = 0;
     for (Pricing.PricedLine l : q.lines()) {
       String key = l.line().k() != null ? l.line().k() : l.item().id() + "#" + (n++);
-      db.sql("insert into service_order_lines (user_id, order_id, line_key, item_id, qty, opts, unit_price, note) values (?, ?, ?, ?, ?, ?::jsonb, ?, ?)")
+      db.sql("insert into service_order_lines (user_id, order_id, line_key, item_id, qty, opts, unit_price, note, repl) values (?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)")
           .params(user, p.id(), key, l.item().id(), l.line().q(), json.writeValueAsString(l.line().opts() == null ? Map.of() : l.line().opts()), l.unit(),
-              text(l.line().note(), 200, "cart", "The note for " + l.item().name())).update();
+              text(l.line().note(), 200, "cart", "The note for " + l.item().name()), "express".equals(st.svc()) ? repl(l.line().repl()) : null).update();
     }
     if ("balance".equals(pay)) {
       ledger.post(user, Posting.main("TRY"), q.total().negate(), category(st.svc()), "swipe " + cfg.name().toLowerCase() + " · " + st.name(),
           "service_order", p.id(), "pay", NO_BALANCE);
     }
     return Map.of("id", p.id(), "ref", ref, "total", q.total(), "sub", q.sub(), "delivery", q.delivery(), "fees", q.fees(), "promo", q.promo(),
-        "discount", q.discount(), "balances", ledger.balances(user));
+        "discount", q.discount(), "deposit", q.deposit(), "balances", ledger.balances(user));
   }
 
   @Transactional
@@ -140,20 +148,21 @@ public class ServiceOrders {
       throw ApiException.conflict("not_cancellable", switch (o.status) {
         case "cancelled" -> "This order is already cancelled.";
         case "rejected" -> "The store rejected this order, so there is nothing to cancel.";
+        case "undelivered" -> "This order could not be delivered, so there is nothing to cancel.";
         case "delivered" -> "This order is already delivered. Use help instead.";
         default -> "The store has started on your order, so it can not be cancelled now. Use help instead.";
       });
     }
-    // Food goes by its real status, checked above. The others are still timed, as nobody moves them on.
+    // Orders a store moves on go by their real status, checked above. Market and rides are still timed.
     long age = Instant.now().toEpochMilli() - o.placedAt.toEpochMilli();
     BigDecimal fee = BigDecimal.ZERO;
     if ("ride".equals(o.svc)) {
       if (o.sched == null && age > RIDE_FREE_CANCEL_MS + 5000) fee = RIDE_CANCEL_FEE.min(o.total);
-    } else if (!"food".equals(o.svc) && o.sched == null && Math.floorDiv(age, o.stageMs) > 0) {
+    } else if (!StoreOrders.handles(o.svc) && o.sched == null && Math.floorDiv(age, o.stageMs) > 0) {
       throw ApiException.conflict("not_cancellable", "The store has started on your order, so it can not be cancelled now. Use help instead.");
     }
     db.sql("update service_orders set status = 'cancelled' where user_id = ? and id = ?").params(user, id).update();
-    if ("food".equals(o.svc)) events.add(o.ref, "placed", "cancelled", user, "customer", null);
+    if (StoreOrders.handles(o.svc)) events.add(o.ref, "placed", "cancelled", user, "customer", null);
     BigDecimal back = o.total.subtract(o.refunded).subtract(fee);
     if ("balance".equals(o.pay) && back.signum() > 0) {
       ledger.post(user, Posting.main("TRY"), back, "Refunds", o.title + " cancelled", "service_order", id, null, null);
@@ -167,8 +176,9 @@ public class ServiceOrders {
     var o = order(user, id);
     if ("cancelled".equals(o.status)) throw ApiException.conflict("cancelled", "This order was cancelled and refunded.");
     if ("rejected".equals(o.status)) throw ApiException.conflict("rejected", "The store rejected this order and it was refunded.");
-    // Food has a real status: a problem with it can only be reported once it is there. Before that the store can still reject it.
-    if ("food".equals(o.svc) && !"delivered".equals(o.status)) {
+    if ("undelivered".equals(o.status)) throw ApiException.conflict("undelivered", "This order could not be delivered and it was refunded.");
+    // With a real status a problem can only be reported once the order is there. Before that the store can still reject it.
+    if (StoreOrders.handles(o.svc) && !"delivered".equals(o.status)) {
       throw new ApiException(HttpStatus.CONFLICT, "not_delivered", "help", "You can report a problem once your order is delivered.");
     }
     BigDecimal amt;
@@ -199,6 +209,20 @@ public class ServiceOrders {
       if ("balance".equals(to)) ledger.post(user, Posting.main("TRY"), amt, "Refunds", o.title + " refund", "service_order", id, null, null);
     }
     return Map.of("refunded", amt, "to", to, "balances", ledger.balances(user));
+  }
+
+  /** Flowers: another address for the recipient, until the courier has picked them up. The row lock settles who was first. */
+  @Transactional
+  public Map<String, Object> changeAddress(UUID user, String id, String address) {
+    var o = order(user, id);
+    if (!"flowers".equals(o.svc)) throw ApiException.conflict("fixed_address", "The address of this order can not be changed.");
+    if (!Set.of("placed", "accepted", "ready").contains(o.status)) {
+      throw ApiException.conflict("too_late", "picked_up".equals(o.status) ? "The courier has already picked up the flowers, so the address can not be changed."
+          : "This order is over, so the address can not be changed.");
+    }
+    db.sql("update service_orders set address = ? where ref = ?").params(giftAddress(address, "address"), o.ref).update();
+    events.add(o.ref, o.status, o.status, user, "customer", "address changed"); // not the address itself: the history is kept
+    return one(user, id);
   }
 
   /** Ride after it started: change destination (the server prices the new route) or add a tip once. */
@@ -245,15 +269,20 @@ public class ServiceOrders {
   }
 
   /**
-   * What the customer sees of an order. For food also why the store rejected it, the first name of the courier who has it
-   * and when it was delivered; null for the other services. Orders closed by the V7 migration have no known delivery time.
+   * What the customer sees of an order. When a store and a courier move it on, also why it ended early, the first name of the
+   * courier who has it, when it was delivered and what the store took out; empty for market and rides. Orders closed by the
+   * V7 and V8 migrations have no known delivery time.
    */
   private static final String CUSTOMER_VIEW = """
       select o.id, o.svc, o.title, o.total, o.refunded, o.status, o.pay, o.placed_at, o.ref,
-        case when o.status = 'rejected' then (select e.note from order_events e where e.order_ref = o.ref and e.to_status = 'rejected' order by e.id desc limit 1) end,
+      """ + StoreOrders.REASON + """
+      ,
         (select split_part(trim(c.display_name), ' ', 1) from users c where c.id = o.courier_id),
         case when o.status = 'delivered' then (select e.created_at from order_events e where e.order_ref = o.ref and e.to_status = 'delivered'
-          and e.note is distinct from 'Placed before the order flow' order by e.id desc limit 1) end
+          and e.note is distinct from 'Placed before the order flow' order by e.id desc limit 1) end,
+        (select coalesce(jsonb_agg(jsonb_build_object('k', l.line_key, 'amount', l.out_refund) order by l.line_key), '[]')::text
+         from service_order_lines l where l.user_id = o.user_id and l.order_id = o.id and l.out_refund is not null),
+        o.empties, case when o.svc = 'flowers' then o.address end
       from service_orders o where o.user_id = ?""";
 
   public List<Map<String, Object>> list(UUID user) {
@@ -265,7 +294,7 @@ public class ServiceOrders {
         .orElseThrow(() -> ApiException.notFound("Order " + id));
   }
 
-  private static Map<String, Object> customerView(java.sql.ResultSet rs) throws java.sql.SQLException {
+  private Map<String, Object> customerView(java.sql.ResultSet rs) throws java.sql.SQLException {
     Map<String, Object> m = new java.util.LinkedHashMap<>();
     m.put("id", rs.getString(1)); m.put("svc", rs.getString(2)); m.put("title", rs.getString(3)); m.put("total", rs.getBigDecimal(4));
     m.put("refunded", rs.getBigDecimal(5)); m.put("status", rs.getString(6)); m.put("pay", rs.getString(7));
@@ -273,6 +302,7 @@ public class ServiceOrders {
     m.put("courier", rs.getString(11));
     Timestamp at = rs.getTimestamp(12);
     m.put("deliveredAt", at == null ? null : at.toInstant());
+    m.put("out", json.readTree(rs.getString(13))); m.put("empties", rs.getInt(14)); m.put("address", rs.getString(15));
     return m;
   }
 
@@ -299,6 +329,36 @@ public class ServiceOrders {
     if (s == null || s.isBlank()) return null;
     if (s.trim().length() > max) throw ApiException.invalid(field, what + " can be up to " + max + " characters.");
     return s.trim();
+  }
+
+  private record Gift(String name, String phone, String address, String message, boolean anonymous) {}
+
+  /** Who the flowers are for. The same rules as the page (flowers.js); a courier can not deliver without these. */
+  private static Gift gift(Map<String, Object> e) {
+    String name = text(str(e.get("to")), 80, "fTo", "The recipient's name"), phone = text(str(e.get("ph")), 20, "fPh", "The phone number");
+    if (name == null || name.length() < 2) throw ApiException.invalid("fTo", "Enter the recipient’s name.");
+    if (phone == null || !phone.matches("0?5\\d{2}\\s?\\d{3}\\s?\\d{2}\\s?\\d{2}")) throw ApiException.invalid("fPh", "Enter a mobile number like 0532 123 45 67.");
+    return new Gift(name, phone, giftAddress(str(e.get("ad")), "fAd"), text(str(e.get("msg")), 200, "fMsg", "The card message"), Boolean.TRUE.equals(e.get("anon")));
+  }
+
+  private static String giftAddress(String s, String field) {
+    String a = text(s, 300, field, "The address");
+    if (a == null || a.length() < 8) throw ApiException.invalid(field, "Enter the full address.");
+    return a;
+  }
+
+  private static String str(Object o) { return o == null ? null : String.valueOf(o); }
+
+  private static int empties(Object o) {
+    if (o == null) return 0;
+    if (o instanceof Integer n) return n; // the range is checked with the bottles in the basket
+    throw ApiException.invalid("empties", "Check the number of empty bottles.");
+  }
+
+  /** What to do when the item is out of stock; not every client asks. */
+  private static String repl(String r) {
+    if (r != null && !Set.of("best", "refund").contains(r)) throw ApiException.invalid("cart", "Choose what to do when an item is out of stock.");
+    return r;
   }
 
   private static String payMethod(String pay, boolean doorAllowed) {

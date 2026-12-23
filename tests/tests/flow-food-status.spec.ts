@@ -319,18 +319,20 @@ test("FS12 sample orders keep the timer, and nobody is called Emre", async ({ pa
   await expect(page.locator("#helpGo")).toBeVisible();
 });
 
-test("FS13 express still goes by the timer and is not asked about", async ({ page }) => {
-  await go(page, "store/x-swipe");
-  await page.locator('[data-step="x10"]').first().click();
-  await go(page, "checkout/x-swipe");
+test("FS13 market still goes by the timer and is not asked about", async ({ page }) => {
+  await go(page, "product/m3");
+  await page.locator('[data-mv="m3"][data-g="Size"][data-v="M"]').click();
+  await page.locator('[data-mv="m3"][data-g="Colour"][data-v="Navy"]').click();
+  await page.locator("[data-madd]").click();
+  await go(page, "checkout/m-market");
   const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/services/orders"));
   await page.locator("#place").click();
   expect((await sent).postDataJSON().address).toBeUndefined();
-  await expect(head(page)).toHaveText("Order received");
+  await expect(head(page)).toHaveText("Order confirmed");
   await expect(page.locator("#cancelBtn")).toBeVisible();
   let asks = 0;
   page.on("request", (r) => { if (/\/api\/services\/orders\//.test(r.url())) asks++; });
-  await expect(head(page)).toHaveText("Packed", { timeout: 20_000 }); // 12 seconds a stage
+  await expect(head(page)).toHaveText("Preparing", { timeout: 32_000 }); // 25 seconds a stage
   await expect(page.locator("#cancelBtn")).toHaveCount(0);
   expect(asks).toBe(0);
 });

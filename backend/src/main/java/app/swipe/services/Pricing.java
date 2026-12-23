@@ -14,22 +14,24 @@ import tools.jackson.databind.JsonNode;
 /** Server-side copy of the basket maths in the services prototype (fees(), unitPrice(), checkout total). */
 @Component
 public class Pricing {
+  /** For each 19 L water bottle the customer does not give an empty one back for. The page shows the same amount (water.js). */
+  private static final BigDecimal BOTTLE_DEPOSIT = new BigDecimal("150");
   private final Catalog catalog;
 
   public Pricing(Catalog catalog) { this.catalog = catalog; }
 
-  public record Line(String k, String item, int q, Map<String, Object> opts, String note) {}
+  public record Line(String k, String item, int q, Map<String, Object> opts, String note, String repl) {}
 
   public record PricedLine(Line line, Catalog.Item item, BigDecimal unit) {
     BigDecimal total() { return unit.multiply(BigDecimal.valueOf(line.q())); }
   }
 
   public record Quote(List<PricedLine> lines, BigDecimal sub, BigDecimal delivery, BigDecimal small, BigDecimal service,
-                      BigDecimal bag, BigDecimal tip, BigDecimal promo, BigDecimal discount, BigDecimal total) {
+                      BigDecimal bag, BigDecimal tip, BigDecimal promo, BigDecimal discount, BigDecimal deposit, BigDecimal total) {
     public BigDecimal fees() { return small.add(service).add(bag); }
   }
 
-  public Quote quote(Catalog.Config cfg, Catalog.Store st, List<Line> lines, String mode, BigDecimal tip, BigDecimal promoValue, boolean plus) {
+  public Quote quote(Catalog.Config cfg, Catalog.Store st, List<Line> lines, String mode, BigDecimal tip, BigDecimal promoValue, boolean plus, int empties) {
     if (lines == null || lines.isEmpty()) throw ApiException.invalid("cart", "Your basket is empty.");
     List<PricedLine> priced = new ArrayList<>();
     Map<String, Integer> perItem = new HashMap<>();
@@ -66,8 +68,14 @@ public class Pricing {
     // One discount per order, the bigger one. A code that loses is not used up.
     if (discount.compareTo(promo) >= 0) promo = BigDecimal.ZERO; else discount = BigDecimal.ZERO;
     BigDecimal total = sub.add(del).add(small).add(service).add(bag).add(t).subtract(promo).subtract(discount);
-    return new Quote(priced, sub, del, small, service, bag, t, promo, discount, Money.r2(total));
+    // Next to the items, not one of them: no offer, code or minimum looks at it.
+    int bottles = priced.stream().filter(p -> p.item().carboy()).mapToInt(p -> p.line().q()).sum();
+    if (empties < 0 || empties > bottles) throw ApiException.invalid("empties", "You can give back up to " + bottles + " empty bottles with this order.");
+    BigDecimal deposit = deposit(bottles, empties);
+    return new Quote(priced, sub, del, small, service, bag, t, promo, discount, deposit, Money.r2(total.add(deposit)));
   }
+
+  static BigDecimal deposit(int bottles, int empties) { return BOTTLE_DEPOSIT.multiply(BigDecimal.valueOf(Math.max(0, bottles - empties))); }
 
   /** The store's own offer: a percentage off the items (not off fees or the tip) once they reach its minimum. */
   static BigDecimal storeOffer(Catalog.Store st, BigDecimal sub) {

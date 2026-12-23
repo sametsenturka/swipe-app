@@ -78,20 +78,20 @@ const cartCount = id => (S.carts[id] || []).reduce((a, l) => a + l.q, 0);
 const cartSub = id => (S.carts[id] || []).reduce((a, l) => a + unitPrice(l) * l.q, 0);
 const qtyIn = (store, item) => (S.carts[store] || []).filter(l => l.item === item).reduce((a, l) => a + l.q, 0);
 const addLine = (itemId, q=1, opts={}, note='') => { const it = ITEMS[itemId], c = cartOf(it.store), k = lineKey(itemId, opts, note); const l = c.find(x => x.k === k);
-  if (l) l.q += q; else c.push({k, item:itemId, q, opts, note, repl:S.repl}); if (it.max) { const tot = qtyIn(it.store, itemId); if (tot > it.max) { (l || c[c.length - 1]).q -= tot - it.max; say(`Up to ${it.max} per order`); } } save(); };
+  if (l) l.q += q; else c.push({k, item:itemId, q, opts, note, repl:replOf(S.repl)}); if (it.max) { const tot = qtyIn(it.store, itemId); if (tot > it.max) { (l || c[c.length - 1]).q -= tot - it.max; say(`Up to ${it.max} per order`); } } save(); };
 const setQty = (store, k, q) => { const c = cartOf(store), l = c.find(x => x.k === k); if (!l) return; l.q = q; if (q <= 0) c.splice(c.indexOf(l), 1); if (!c.length) delete S.carts[store]; save(); };
 const stepItem = (itemId, d) => { const it = ITEMS[itemId]; const c = cartOf(it.store); const l = [...c].reverse().find(x => x.item === itemId);
   if (d > 0) return addLine(itemId, 1); if (l) setQty(it.store, l.k, l.q - 1); };
 const fees = st => { const cfg = SVC[st.svc]; const sub = cartSub(st.id); const plusFree = S.plus && cfg.plusFreeOver != null && sub >= cfg.plusFreeOver;
   let del = st.pickup ? 0 : plusFree ? 0 : (st.fee || 0);
   if (cfg.perSeller && !plusFree) { const by = {}; (S.carts[st.id] || []).forEach(l => { const k = ITEMS[l.item].seller; by[k] = (by[k] || 0) + unitPrice(l) * l.q; }); del = Object.values(by).filter(v => v < cfg.perSeller[0]).length * cfg.perSeller[1]; } const small = st.min && sub < st.min && cfg.smallOrder ? Math.max(0, cfg.smallOrder) : 0;
-  const service = cfg.serviceFee ? Math.round(sub * cfg.serviceFee * 100) / 100 : 0; const bag = cfg.bag && sub ? cfg.bag : 0; const D = st.deal, off = D && sub >= D.min ? Math.round(sub * D.pct) / 100 : 0; return {sub, del, small, service, bag, plusFree, off, offGap:D && sub > 0 && sub < D.min ? Math.round((D.min - sub) * 100) / 100 : 0}; }; const offRow = (n, v) => v ? [esc(n) + ' offer', '−' + tl(v)] : null; /* the bigger of the store offer and the promo code counts, never both */ const oneOff = f => { const p = CO.promoOk ? Math.min(CO.promoOk.v, f.sub * 0.5) : 0; return f.off >= p ? [0, f.off] : [p, 0]; };
+  const service = cfg.serviceFee ? Math.round(sub * cfg.serviceFee * 100) / 100 : 0; const bag = cfg.bag && sub ? cfg.bag : 0, dep = cfg.deposit ? cfg.deposit(st) : 0; const D = st.deal, off = D && sub >= D.min ? Math.round(sub * D.pct) / 100 : 0; return {sub, del, small, service, bag, dep, plusFree, off, offGap:D && sub > 0 && sub < D.min ? Math.round((D.min - sub) * 100) / 100 : 0}; }; const offRow = (n, v) => v ? [esc(n) + ' offer', '−' + tl(v)] : null; /* the bigger of the store offer and the promo code counts, never both */ const oneOff = f => { const p = CO.promoOk ? Math.min(CO.promoOk.v, f.sub * 0.5) : 0; return f.off >= p ? [0, f.off] : [p, 0]; };
 
 /* ───────── orders: stages advance with time so tracking is live without a server ───────── */
 const STAGE_MS = 18000;
-const orderStage = o => o.status === 'cancelled' ? -1 : o.srv ? foodStage(o) : Math.min(SVC[o.svc].stages.length - 1, Math.floor((NOW() - o.at) / (o.stageMs || STAGE_MS)));
-const orderDone = o => o.status === 'cancelled' || (o.srv ? ['delivered', 'rejected'].includes(o.srv.status) : orderStage(o) >= SVC[o.svc].stages.length - 1);
-const activeOrders = () => S.orders.filter(o => !orderDone(o) && (!o.sched || o.srv && o.srv.status !== 'placed')), orderOff = o => o.status === 'cancelled' || o.srv?.status === 'rejected'; /* o.srv: a food order's real status, see food.js */
+const orderStage = o => o.status === 'cancelled' ? -1 : o.srv ? ORDERS.step(o.svc, o.mode, o.srv.status) : Math.min(SVC[o.svc].stages.length - 1, Math.floor((NOW() - o.at) / (o.stageMs || STAGE_MS)));
+const orderDone = o => o.status === 'cancelled' || (o.srv ? ORDERS.ended(o.srv.status) : orderStage(o) >= SVC[o.svc].stages.length - 1);
+const activeOrders = () => S.orders.filter(o => !orderDone(o) && (!o.sched || o.srv && o.srv.status !== 'placed')), orderOff = o => o.status === 'cancelled' || ORDERS.failed(o.srv?.status); /* o.srv: an order's real status, see orders.js */
 const etaMin = o => { const st = SVC[o.svc].stages.length - 1, left = Math.max(0, st * (o.stageMs || STAGE_MS) - (NOW() - o.at)); return Math.max(1, Math.round(o.etaMin * left / (st * (o.stageMs || STAGE_MS)))); }; const tagOf = k => API.tag(k, {stores:Object.values(STORES), items:Object.values(ITEMS)});
 
 /* ───────── UI building blocks ───────── */
@@ -160,7 +160,7 @@ document.addEventListener('click', e => { const t = e.target.closest('button,a')
 
 /* ───────── shared screens ───────── */
 const SVC_ORDER = ['food', 'express', 'market', 'ride', 'water', 'flowers'];
-R.home = () => { const lo = justRejected() || activeOrders()[0];
+R.home = () => { const lo = justFailed() || activeOrders()[0];
   return `<div class="hdr"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div style="display:flex;align-items:flex-start;gap:8px"><a class="ic" href="/" aria-label="Back to swipe home">${ico(I.back, 2)}</a><div><span class="logo">swipe<i aria-hidden="true"></i></span>${addrBtn()}</div></div><div class="topr">${bellBtn()}</div></div>
   <h1 id="h1" tabindex="-1" class="vh">swipe services</h1>
   <button type="button" class="searchbtn" data-go="search">${ico(I.search)}Search food, groceries, products, rides</button>
@@ -174,7 +174,7 @@ R.home = () => { const lo = justRejected() || activeOrders()[0];
   <a class="row" href="/invest/"><img class="appicon" src="/img/apps/invest.svg" alt="" width="40" height="40"><span class="main"><b>SwipeInvest</b><small>Shares, funds and options</small></span></a><a class="row" href="/crypto/"><img class="appicon" src="/img/apps/crypto.svg" alt="" width="40" height="40"><span class="main"><b>SwipeCrypto</b><small>Coins, staking and transfers</small></span></a></div>
   ${riskLine('Crypto prices move fast and are not protected by deposit insurance; you can lose all the money you put in.')}</div>${note()}`; };
 const liveCard = o => { const c = SVC[o.svc], st = orderStage(o), n = c.stages.length;
-  return `<button type="button" class="live" data-go="track/${o.id}"><small>${c.name} · ${esc(o.title)}</small><b>${o.srv ? foodHead(o) + (foodMin(o) ? ' · ' + foodMin(o) + ' min' : '') : c.stages[st][0] + (o.svc === 'market' ? '' : ' · ' + etaMin(o) + ' min')}</b><span class="pg" aria-hidden="true">${c.stages.map((_, i) => `<i class="${i <= st ? 'on' : ''}"></i>`).join('')}</span>${st < 0 ? '' : `<span class="vh">Step ${st + 1} of ${n}</span>`}</button>`; };
+  return `<button type="button" class="live" data-go="track/${o.id}"><small>${c.name} · ${esc(o.title)}</small><b>${o.srv ? realHead(o) + (realMin(o) ? ' · ' + realMin(o) + ' min' : '') : c.stages[st][0] + (o.svc === 'market' ? '' : ' · ' + etaMin(o) + ' min')}</b><span class="pg" aria-hidden="true">${c.stages.map((_, i) => `<i class="${i <= st ? 'on' : ''}"></i>`).join('')}</span>${st < 0 ? '' : `<span class="vh">Step ${st + 1} of ${n}</span>`}</button>`; };
 const reorderRows = () => { const done = S.orders.filter(o => orderDone(o) && !orderOff(o) && o.lines).slice(0, 3);
   /* finished orders only; the section is hidden when there are none */
   const rows = done.map(o => [o.svc, o.store, STORES[o.store].n, o.lines.map(l => ITEMS[l.item].n).slice(0, 2).join(', ') + ' · ' + tl0(o.total)]);
@@ -232,36 +232,42 @@ on('r', (g, t) => { if (t.disabled) return; if (RADIO[g]) RADIO[g](t.dataset.v, 
 const RADIO = {};
 RADIO.addr = v => { S.addr = v; save(); closeSheet(); say('Delivering to ' + ADDR().label); rerender(); };
 RADIO.pay = v => { S.pay = v; save(); rerender(); };
-RADIO.repl = v => { S.repl = v; save(); rerender(); };
+/* what to do when an item is out of stock: for every item, or for one in the basket. "Ask me later" is gone; whoever had it gets a refund. */
+RADIO.repl = v => { S.repl = v; Object.keys(S.carts).filter(id => SVC[STORES[id]?.svc]?.replacements).forEach(id => S.carts[id].forEach(l => { l.repl = v; })); save(); rerender(); };
+let RL = null;
+on('lrepl', (k, t) => { const l = cartOf(t.dataset.s).find(x => x.k === k); if (!l) return; RL = l; openSheet(`<h2 id="sheetT">If ${esc(lcf(ITEMS[l.item].n))} is out of stock</h2><div role="radiogroup" aria-labelledby="sheetT" style="margin-top:12px">${Object.entries(REPL).map(([v, n]) => radio('lrepl', v, replOf(l.repl), n, REPL_D[v])).join('')}</div>`); });
+RADIO.lrepl = v => { if (RL) RL.repl = v; save(); closeSheet(); rerender(); };
 on('sw', k => { const path = k.split('.'); let o = S; for (const p of path.slice(0, -1)) o = o[p]; o[path.at(-1)] = !o[path.at(-1)]; save(); rerender(); });
 
 /* basket */
 R.cart = id => { const st = STORES[id]; const cfg = SVC[st.svc]; const c = S.carts[id] || [];
   if (!c.length) return bar('Basket') + `<div class="pad"><p class="empty">Your basket at ${esc(st.n)} is empty.</p><button type="button" class="btn secondary full" data-go="store/${id}">Back to ${esc(st.n)}</button></div>${note()}`;
-  const f = fees(st), tot = f.sub + f.del + f.small + f.service + f.bag - f.off;
-  return bar('Basket') + `<div class="pad"><h2 class="h">${esc(st.n)}</h2><p class="body">${pl(cartCount(id), 'item')} · ${st.pickup ? 'Pickup' : 'Delivery to ' + esc(ADDR().label)}</p>
+  const f = fees(st), tot = f.sub + f.del + f.small + f.service + f.bag + f.dep - f.off;
+  return bar('Basket') + `<div class="pad"><h2 class="h">${esc(st.n)}</h2><p class="body">${pl(cartCount(id), 'item')} · ${st.pickup ? 'Pickup' : 'Delivery to ' + (cfg.recipient ? 'the recipient' : esc(ADDR().label))}</p>
   <div class="list">${c.map(l => { const it = ITEMS[l.item]; const o = Object.entries(l.opts || {}).map(([g, v]) => [].concat(v).join(', ')).filter(Boolean).join(' · ');
-    return `<div class="line"><span class="main"><b>${esc(it.n)}</b>${o ? `<small>${esc(o)}</small>` : ''}${l.note ? `<small>Note: ${esc(l.note)}</small>` : ''}${cfg.replacements && !it.opts ? `<small>If out of stock: ${REPL[l.repl || S.repl]}</small>` : ''}</span><div class="qty"><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="-1" aria-label="Remove one ${esc(lcf(it.n))}">${ico(l.q > 1 ? I.minus : I.x, 2)}</button><output aria-label="${l.q} in basket">${l.q}</output><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="1" aria-label="Add one more ${esc(lcf(it.n))}">${ico(I.plus, 2)}</button></div><span class="pr">${tl(unitPrice(l) * l.q)}</span></div>`; }).join('')}</div>
+    return `<div class="line"><span class="main"><b>${esc(it.n)}</b>${o ? `<small>${esc(o)}</small>` : ''}${l.note ? `<small>Note: ${esc(l.note)}</small>` : ''}${cfg.replacements ? `<button type="button" class="btn quiet" data-lrepl="${esc(l.k)}" data-s="${id}" aria-haspopup="dialog" aria-label="If ${esc(lcf(it.n))} is out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}; change" style="min-height:44px;padding:0 12px;font-size:13px;margin-top:6px">If out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}</button>` : ''}</span><div class="qty"><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="-1" aria-label="Remove one ${esc(lcf(it.n))}">${ico(l.q > 1 ? I.minus : I.x, 2)}</button><output aria-label="${l.q} in basket">${l.q}</output><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="1" aria-label="Add one more ${esc(lcf(it.n))}">${ico(I.plus, 2)}</button></div><span class="pr">${tl(unitPrice(l) * l.q)}</span></div>`; }).join('')}</div>
   ${cfg.cartExtras ? cfg.cartExtras(st) : ''}
   ${st.min && f.sub < st.min ? `<p class="risk">${cfg.smallOrder ? `Below the ${tl0(st.min)} minimum: a ${tl0(cfg.smallOrder)} small-order fee applies, or add ${tl(st.min - f.sub)} more.` : `The minimum order here is ${tl0(st.min)}. Add ${tl(st.min - f.sub)} more to continue.`}</p>` : ''}
-  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], st.pickup ? ['Pickup', 'Free'] : ['Delivery', f.plusFree ? 'Free with swipe+' : tl(f.del)], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, offRow(st.n, f.off), ['Total', tl(tot), 1]])}${f.offGap ? `<p class="body gain" style="margin-top:8px">Add ${tl(f.offGap)} more for ${st.deal.pct}% off your items.</p>` : ''}
+  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], st.pickup ? ['Pickup', 'Free'] : ['Delivery', f.plusFree ? 'Free with swipe+' : tl(f.del)], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), offRow(st.n, f.off), ['Total', tl(tot), 1]])}${f.offGap ? `<p class="body gain" style="margin-top:8px">Add ${tl(f.offGap)} more for ${st.deal.pct}% off your items.</p>` : ''}
   ${!S.plus && cfg.plusFreeOver != null && st.fee ? `<p class="body" style="margin-top:12px">With swipe+ delivery is free on orders over ${tl0(cfg.plusFreeOver)}. <button type="button" class="btn quiet" data-go="plus" style="min-height:44px;padding:0 12px;font-size:14px;margin-left:4px">See swipe+</button></p>` : ''}
   <button type="button" class="btn secondary full" data-go="store/${id}" style="margin-top:12px">Add more items</button></div>${note()}
   <div class="dock"><button type="button" class="btn primary" data-go="checkout/${id}"${st.min && f.sub < st.min && !cfg.smallOrder ? ' disabled aria-describedby="minWhy"' : ''}>Go to checkout</button>${st.min && f.sub < st.min && !cfg.smallOrder ? '<span class="vh" id="minWhy">Minimum order not reached</span>' : ''}</div>`; };
 on('lq', (k, t) => { const l = cartOf(t.dataset.s).find(x => x.k === k); if (!l) return; setQty(t.dataset.s, k, l.q + +t.dataset.d); rerender(); });
-const REPL = {best:'Best match', pick:'Choose for me later in chat', refund:'Refund the item'};
+const REPL = {best:'Best match', refund:'Refund the item'}, REPL_D = {best:'We pick the closest product and price', refund:'We leave it out and refund it'};
+const replOf = v => v === 'best' ? 'best' : 'refund';
+const depRow = v => v ? ['Bottle deposit', tl(v)] : null;
 
 /* checkout: shared shape, services add their own blocks */
 let CO = {};
 R.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc]; if (!cartCount(id)) { location.replace('#cart/' + id); return ''; }
   CO = CO.store === id ? CO : {store:id, when:st.closed ? 'later' : 'now', slot:null, tip:cfg.tips ? cfg.tips[1] : 0, promo:'', promoOk:null, mode:st.pickup ? 'pickup' : 'delivery', dropoff:'door', extra:{}};
   const f = fees(st); const [promo, off] = oneOff(f); const del = CO.mode === 'pickup' ? 0 : f.del;
-  const tot = f.sub + del + f.small + f.service + f.bag + (CO.tip || 0) - promo - off;
+  const tot = f.sub + del + f.small + f.service + f.bag + f.dep + (CO.tip || 0) - promo - off;
   const dock = `<div class="dock"><span class="tot2"><small>Total</small><b>${tl(tot)}</b></span><button type="button" class="btn primary" id="place">${cfg.placeLabel || 'Place order'}</button></div>`;
   return bar('Checkout') + `<div class="pad">
   ${cfg.modes ? `<div class="seg" role="group" aria-label="How you get it" style="margin-top:16px">${cfg.modes.map(([k, l]) => `<button type="button" data-mode="${k}" aria-pressed="${CO.mode === k}">${l}</button>`).join('')}</div>` : ''}
   ${CO.mode === 'pickup' ? `<div class="sh"><h2>Pick up from</h2></div><div class="list"><div class="row"><span class="tk" aria-hidden="true">${ico(I.pin)}</span><span class="main"><b>${esc(st.n)}</b><small>${esc(st.addr || st.area)} · ready in ${st.eta[0]} min</small></span></div></div>` :
-    `<div class="sh"><h2>${cfg.toLabel || 'Deliver to'}</h2></div><div class="list"><button type="button" class="row" data-sheet="addr" aria-haspopup="dialog"><span class="tk" aria-hidden="true">${ico(I.pin)}</span><span class="main"><b>${esc(ADDR().label)} · ${esc(ADDR().area)}</b><small>${esc(ADDR().line)}${ADDR().note ? ' · ' + esc(ADDR().note) : ''}</small></span><span class="mute" style="font-size:14px">Change</span></button></div>
+    cfg.recipient ? '' : `<div class="sh"><h2>Deliver to</h2></div><div class="list"><button type="button" class="row" data-sheet="addr" aria-haspopup="dialog"><span class="tk" aria-hidden="true">${ico(I.pin)}</span><span class="main"><b>${esc(ADDR().label)} · ${esc(ADDR().area)}</b><small>${esc(ADDR().line)}${ADDR().note ? ' · ' + esc(ADDR().note) : ''}</small></span><span class="mute" style="font-size:14px">Change</span></button></div>
     ${cfg.dropoff ? `<div class="field" style="margin-top:12px"><span class="lbl" id="dol">Drop-off</span><div role="radiogroup" aria-labelledby="dol">${radio('drop', 'door', CO.dropoff, 'Hand it to me')}${radio('drop', 'leave', CO.dropoff, 'Leave at the door', 'The courier sends a photo')}</div></div>` : ''}`}
   ${cfg.timing !== false ? `<div class="sh"><h2>When</h2></div><div class="seg" role="group" aria-label="When"><button type="button" data-when="now" aria-pressed="${CO.when === 'now'}"${st.closed ? ' disabled' : ''}>${st.closed ? 'Closed now' : 'Now · ' + st.eta[0] + '–' + st.eta[1] + ' min'}</button><button type="button" data-when="later" aria-pressed="${CO.when === 'later'}">Schedule</button></div>
     ${CO.when === 'later' ? `<div style="margin-top:12px">${slotRow('Delivery time', (cfg.slots || defaultSlots)(st), CO.slot)}<p class="err" id="slotErr" hidden></p></div>` : ''}` : ''}
@@ -270,7 +276,7 @@ R.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc]; if (!cartCo
   <div class="sh"><h2>Payment</h2></div><div role="radiogroup" aria-label="Payment">${PAYS().filter(p => p[0] !== 'door' || cfg.payAtDoor).map(([k, l, s]) => radio('pay', k, S.pay, l, s)).join('')}</div>
   <p class="err" id="payErr" hidden></p>
   <div class="field" style="margin-top:8px"><label for="promo">Promo code</label><div style="display:flex;gap:8px"><input id="promo" class="inp" autocomplete="off" autocapitalize="characters" value="${esc(CO.promo)}" aria-describedby="promoErr"><button type="button" class="btn secondary" id="promoGo">Apply</button></div><p class="err" id="promoErr" hidden></p>${CO.promoOk ? `<p class="body gain" style="margin:6px 0 0">${off ? `${esc(st.n)}’s ${st.deal.pct}% offer takes off more, so it is used instead. Your code stays unused for another order.` : `${esc(CO.promoOk.l)} applied`}</p>` : '<span class="hint" style="margin-top:6px">Try SWIPE50 for ₺50 off your first order in this service.</span>'}</div>
-  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], CO.mode === 'pickup' ? null : ['Delivery', f.plusFree ? 'Free with swipe+' : tl(del)], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, CO.tip ? ['Tip', tl(CO.tip)] : null, promo ? ['Promo', '−' + tl(promo)] : null, offRow(st.n, off), ['Total', tl(tot), 1]])}
+  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], CO.mode === 'pickup' ? null : ['Delivery', f.plusFree ? 'Free with swipe+' : tl(del)], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), CO.tip ? ['Tip', tl(CO.tip)] : null, promo ? ['Promo', '−' + tl(promo)] : null, offRow(st.n, off), ['Total', tl(tot), 1]])}
   ${S.pay === 'balance' ? `<p class="body" style="margin-top:8px">You earn ${Math.floor(tot * (S.plus ? 0.05 : 0.02))} points with this order.</p>` : ''}
   ${cfg.legal ? `<p class="body" style="margin-top:8px">${cfg.legal}</p>` : ''}</div>${note()}${dock}`; };
 const defaultSlots = st => { const out = []; for (let d = 0; d < 2; d++) for (const h of [12, 14, 16, 18, 20, 22]) { const past = d === 0 && h <= +hm(NOW()).slice(0, 2) + 1; out.push([d + '-' + h, dayLabel(d) === 'Today' ? 'Today' : 'Tomorrow', `${h}:00–${h + 1}:00`, past]); } return out.map(([v, a, b, dis]) => [v, b, a, dis]); };
@@ -286,39 +292,38 @@ after.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc];
   $('place').addEventListener('click', async () => { if (CO.when === 'later' && !CO.slot && cfg.timing !== false) { showErr('slot', 'Choose a time.'); return $('slotErr').scrollIntoView({block:'center'}); }
     if (cfg.validate) { const bad = cfg.validate(st); if (bad) return; }
     const f = fees(st); const [promo, off] = oneOff(f); const del = CO.mode === 'pickup' ? 0 : f.del;
-    const tot = f.sub + del + f.small + f.service + f.bag + (CO.tip || 0) - promo - off;
+    const tot = f.sub + del + f.small + f.service + f.bag + f.dep + (CO.tip || 0) - promo - off;
     if (S.pay === 'balance' && tot > S.balance) return showErr('pay', 'Not enough balance. Choose the card or add money in SwipeFinance.');
     if (S.sim.noCouriers && CO.mode !== 'pickup' && CO.when === 'now') { openSheet(`<h2 id="sheetT">No couriers nearby right now</h2><p class="body">Demand is high in ${esc(ADDR().area)}. Nothing was charged. You can schedule for later or pick it up yourself.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" data-close>Choose a time</button></div>`); return; }
     const oid = rid(cfg.prefix || 'S'), pb = $('place'); pb.disabled = true;
-    const srv = await API.cmd('/api/services/orders', {id:oid, store:id, lines:S.carts[id].map(l => ({k:l.k, item:l.item, q:l.q, opts:l.opts || {}, note:l.note || ''})), mode:CO.mode, tip:CO.tip || 0,
+    const srv = await API.cmd('/api/services/orders', {id:oid, store:id, lines:S.carts[id].map(l => ({k:l.k, item:l.item, q:l.q, opts:l.opts || {}, note:l.note || '', ...(cfg.replacements ? {repl:replOf(l.repl || S.repl)} : {})})), mode:CO.mode, tip:CO.tip || 0,
       promoCode:CO.promoOk ? CO.promo.trim() : null, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, plus:!!S.plus, total:Math.round(tot * 100) / 100, extra:CO.extra,
-      ...(st.svc === 'food' && CO.mode !== 'pickup' ? {address:[ADDR().line, ADDR().area, ADDR().note].filter(Boolean).join(', ')} : {})}, showErr);
+      ...(ORDERS.has(st.svc) && !cfg.recipient && CO.mode !== 'pickup' ? {address:[ADDR().line, ADDR().area, ADDR().note].filter(Boolean).join(', ')} : {})}, showErr);
     pb.disabled = false; if (!srv) return;
     if (S.pay === 'balance') S.balance -= tot;
-    const o = {id:oid, svc:st.svc, store:id, title:st.n, lines:structuredClone(S.carts[id]), sub:f.sub, del, fees:f.small + f.service + f.bag, tip:CO.tip || 0, promo, off, total:tot,
-      at:NOW(), etaMin:st.eta[1], mode:CO.mode, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, addr:ADDR().label + ', ' + ADDR().area, status:'placed', extra:structuredClone(CO.extra), stageMs:cfg.stageMs};
-    if (st.svc === 'food' && srv.ref) o.srv = {status:'placed', reason:null, courier:null, deliveredAt:null, refunded:0};
+    const o = {id:oid, svc:st.svc, store:id, title:st.n, lines:structuredClone(S.carts[id]), sub:f.sub, del, fees:f.small + f.service + f.bag, deposit:f.dep, tip:CO.tip || 0, promo, off, total:tot,
+      at:NOW(), etaMin:st.eta[1], mode:CO.mode, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, addr:cfg.recipient ? CO.extra.ad : ADDR().label + ', ' + ADDR().area, status:'placed', extra:structuredClone(CO.extra), stageMs:cfg.stageMs};
+    if (ORDERS.has(st.svc) && srv.ref) o.srv = realOf({status:'placed', empties:CO.extra.empties, address:cfg.recipient ? CO.extra.ad.trim() : null});
     S.points += Math.floor(tot * (S.plus ? 0.05 : 0.02)); S.orders.unshift(o); delete S.carts[id];
     S.inbox.unshift({id:'n' + NOW(), t:`${cfg.name}: order placed`, d:`${st.n} · ${tl(tot)}`, go:'track/' + o.id, read:false}); save(); CO = {}; location.hash = 'track/' + o.id; }); };
 
 /* tracking */
 R.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return bar('Order') + '<p class="empty">This order is no longer available.</p>';
   const cfg = SVC[o.svc]; if (cfg.trackView) return cfg.trackView(o); const st = orderStage(o); const done = orderDone(o);
-  const head = o.srv ? foodHead(o) : o.status === 'cancelled' ? 'Cancelled' : o.sched ? 'Scheduled' : cfg.stages[st][0];
-  const sub = o.srv ? foodSub(o) : o.status === 'cancelled' ? 'Your money is back in your SwipeFinance balance.' : o.sched ? `For ${slotText(o.sched)}. We remind you an hour before.` : done ? cfg.doneText(o) : cfg.stages[st][1] + (o.svc === 'market' ? '' : ` · about ${etaMin(o)} min`);
+  const head = o.srv ? realHead(o) : o.status === 'cancelled' ? 'Cancelled' : o.sched ? 'Scheduled' : cfg.stages[st][0];
+  const sub = o.srv ? realSub(o) : o.status === 'cancelled' ? 'Your money is back in your SwipeFinance balance.' : o.sched ? `For ${realSlot(o)}. We remind you an hour before.` : done ? cfg.doneText(o) : cfg.stages[st][1] + (o.svc === 'market' ? '' : ` · about ${etaMin(o)} min`);
   return bar(o.svc === 'market' ? 'Order details' : 'Your order', `<button class="ic" type="button" data-go="help/${o.id}" aria-label="Help with this order">${ico(I.help)}</button>`) +
   `<div class="pad"><h2 class="h" aria-live="polite" id="tHead">${head}</h2><p class="body" id="tSub">${sub}</p>
-  ${!done && (!o.sched || o.srv && o.srv.status !== 'placed') ? `<ol class="tl">${(o.srv ? foodStages(o) : cfg.stages).map((s, i) => `<li class="${i <= st ? 'done' : ''}"><b>${s[0]}</b><small>${i < st ? 'Done' : i === st ? 'Now' : 'Next'}</small></li>`).join('')}</ol>` : ''}
-  ${cfg.trackExtras ? cfg.trackExtras(o, st) : ''}
-  <div class="sh"><h2>${esc(o.title)}</h2></div>${kvl([['Order number', o.id], ...(o.lines || []).map(l => [esc(l.q + ' × ' + ITEMS[l.item].n), tl(unitPrice(l) * l.q)]), o.del ? ['Delivery', tl(o.del)] : null, o.fees ? ['Fees', tl(o.fees)] : null, o.tip ? ['Tip', tl(o.tip)] : null, o.promo ? ['Promo', '−' + tl(o.promo)] : null, offRow(o.title, o.off), ['Paid with', PAYS().find(p => p[0] === o.pay)[1]], ['Total', tl(o.total), 1]])}
+  ${!done && (!o.sched || o.srv && o.srv.status !== 'placed') ? `<ol class="tl">${(o.srv ? realStages(o) : cfg.stages).map((s, i) => `<li class="${i <= st ? 'done' : ''}"><b>${s[0]}</b><small>${i < st ? 'Done' : i === st ? 'Now' : 'Next'}</small></li>`).join('')}</ol>` : ''}
+  ${outNote(o)}${cfg.trackExtras ? cfg.trackExtras(o, st) : ''}
+  <div class="sh"><h2>${esc(o.title)}</h2></div>${kvl([['Order number', o.id], ...(o.lines || []).map(l => [esc(l.q + ' × ' + ITEMS[l.item].n), tl(unitPrice(l) * l.q)]), o.del ? ['Delivery', tl(o.del)] : null, o.fees ? ['Fees', tl(o.fees)] : null, depRow(o.deposit), o.tip ? ['Tip', tl(o.tip)] : null, o.promo ? ['Promo', '−' + tl(o.promo)] : null, offRow(o.title, o.off), ...outRows(o), ['Paid with', PAYS().find(p => p[0] === o.pay)[1]], ['Total', tl(nowTotal(o)), 1]])}
   ${done && !orderOff(o) ? `<div class="dock2"><button type="button" class="btn secondary" data-go="help/${o.id}">Report a problem</button>${o.rated ? '' : `<button type="button" class="btn primary" data-go="rate/${o.id}">Rate order</button>`}</div>` : ''}
   ${(o.srv ? o.srv.status === 'placed' : !done && (st === 0 || o.sched)) ? `<button type="button" class="btn secondary full" id="cancelBtn" aria-haspopup="dialog" style="margin-top:16px">Cancel order</button>` : ''}
   ${done && o.lines ? `<button type="button" class="btn quiet full" data-reorder="${o.id}" style="margin-top:8px">Order again</button>` : ''}</div>${note()}`; };
-const slotText = v => { const [d, h] = String(v).split('-'); return isNaN(+h) ? v : `${d === '0' ? 'today' : 'tomorrow'} ${h}:00–${+h + 1}:00`; };
 after.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return; if (SVC[o.svc].trackView) return SVC[o.svc].afterTrack(o); let last = orderStage(o);
-  if (o.srv) followFood(o); else TICK = setInterval(() => { const s = orderStage(o); if (s !== last) { last = s; rerender(); } else { const e = $('tSub'); if (e && !orderDone(o) && !o.sched && o.svc !== 'market') e.textContent = SVC[o.svc].stages[s][1] + ` · about ${etaMin(o)} min`; } }, 3000);
+  if (o.srv) followReal(o); else TICK = setInterval(() => { const s = orderStage(o); if (s !== last) { last = s; rerender(); } else { const e = $('tSub'); if (e && !orderDone(o) && !o.sched && o.svc !== 'market') e.textContent = SVC[o.svc].stages[s][1] + ` · about ${etaMin(o)} min`; } }, 3000);
   $('cancelBtn')?.addEventListener('click', () => { openSheet(`<h2 id="sheetT">Cancel this order?</h2><p class="body">${esc(o.title)} · ${tl(o.total)}. ${o.sched ? 'Nothing has been prepared yet.' : 'The store has not started on it yet, so you get all of it back.'} The money goes back to where you paid from.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" id="cYes">Cancel order</button><button type="button" class="btn secondary" data-close>Keep order</button></div>`);
-    $('cYes').addEventListener('click', async () => { if (!(await API.cmd('/api/services/orders/' + o.id + '/cancel', {}, showErr, {softMissing:true}))) { if (o.srv) { closeSheet(); askFood(o.id); } return; } o.status = 'cancelled'; if (o.srv) foodCancelled(o); if (o.pay === 'balance') S.balance += o.total; save(); closeSheet(); say('Order cancelled. ' + (o.srv ? foodRefund(o) : tl(o.total) + ' refunded')); rerender(); }); });
+    $('cYes').addEventListener('click', async () => { if (!(await API.cmd('/api/services/orders/' + o.id + '/cancel', {}, showErr, {softMissing:true}))) { if (o.srv) { closeSheet(); askReal(o.id); } return; } o.status = 'cancelled'; if (o.srv) realCancelled(o); if (o.pay === 'balance') S.balance += o.total; save(); closeSheet(); say('Order cancelled. ' + (o.srv ? realRefund(o) : tl(o.total) + ' refunded')); rerender(); }); });
   SVC[o.svc].afterTrack && SVC[o.svc].afterTrack(o); };
 on('reorder', id => { const o = S.orders.find(x => x.id === id); o.lines.forEach(l => addLine(l.item, l.q, l.opts, l.note)); say('Added to your basket'); go('cart/' + o.store); });
 
@@ -340,10 +345,10 @@ after.rate = id => { $('rateGo').addEventListener('click', () => { if (!RT.s) re
 /* help: report an issue per item, instant refund to balance (Uber Eats / Getir style) */
 let HP = {};
 R.help = id => { const o = S.orders.find(x => x.id === id); HP = HP.id === id ? HP : {id, kind:null, items:{}};
-  if (o.srv && o.srv.status !== 'delivered') return foodHelpLater(o);
+  if (o.srv && o.srv.status !== 'delivered') return helpLater(o);
   const kinds = SVC[o.svc].helpKinds || [['missing', 'Missing item'], ['wrong', 'Wrong item'], ['quality', 'Quality or damaged'], ['late', 'Very late'], ['other', 'Something else']];
   return bar('Help with this order') + `<div class="pad"><h2 class="h">What went wrong?</h2><p class="body">${esc(o.title)} · ${o.id}</p><div role="radiogroup" aria-label="Problem">${kinds.map(([k, l]) => radio('hk', k, HP.kind, l)).join('')}</div>
-  ${HP.kind && HP.kind !== 'late' && HP.kind !== 'other' && o.lines ? `<div class="sh"><h2>Which items?</h2></div>${o.lines.map(l => `<label class="check" style="border-bottom:1px solid var(--line);margin:0"><input type="checkbox" data-hi="${l.k ? esc(l.k) : l.item}"${HP.items[l.k] ? ' checked' : ''}><span style="flex:1">${esc(l.q + ' × ' + ITEMS[l.item].n)}</span><span class="mute">${tl(unitPrice(l) * l.q)}</span></label>`).join('')}` : ''}
+  ${HP.kind && HP.kind !== 'late' && HP.kind !== 'other' && o.lines ? `<div class="sh"><h2>Which items?</h2></div>${o.lines.filter(l => !outOf(o, l)).map(l => `<label class="check" style="border-bottom:1px solid var(--line);margin:0"><input type="checkbox" data-hi="${l.k ? esc(l.k) : l.item}"${HP.items[l.k] ? ' checked' : ''}><span style="flex:1">${esc(l.q + ' × ' + ITEMS[l.item].n)}</span><span class="mute">${tl(unitPrice(l) * l.q)}</span></label>`).join('')}` : ''}
   ${HP.kind === 'other' || HP.kind === 'late' ? `<div class="field" style="margin-top:12px"><label for="hTxt">Tell us more</label><textarea id="hTxt" class="giftmsg" maxlength="400"></textarea></div>` : ''}
   <p class="err" id="helpErr" hidden></p>
   <div class="sh"><h2>Other help</h2></div><div class="list"><button type="button" class="row" data-sheet="chat"><span class="tk" aria-hidden="true">${ico(I.chat)}</span><span class="main"><b>Chat with support</b><small>Usually answers in 2 minutes, 24/7</small></span></button></div></div>${note()}
@@ -364,7 +369,7 @@ SHEETS.chat = () => { const msgs = [['them', 'Hi, this is Deniz from swipe suppo
     $('cSend').onclick = () => { const v = $('cMsg').value.trim(); if (!v) return; msgs.push(['me', v], ['them', 'Thanks. I am checking this with the store now and will update you here.']); paint(); $('cMsg').focus(); }; };
   paint(); };
 
-/* courier chat (shared by food, express, water, flowers, ride) */
+/* driver chat (ride) */
 const courierChat = (name, presets) => { const msgs = [['them', presets[0]]];
   const paint = () => { openSheet(`<h2 id="sheetT">Message ${esc(name)}</h2><p class="body">Your number stays hidden. Messages are kept for 30 days for safety.</p><div class="chat" aria-live="polite">${msgs.map(([w, t]) => `<p class="${w === 'me' ? 'me' : ''}"><small>${w === 'me' ? 'You' : esc(name)}</small>${esc(t)}</p>`).join('')}</div>
     <div class="wrapchips" role="group" aria-label="Quick replies" style="margin-bottom:8px">${presets.slice(1).map(p => `<button type="button" class="chip" data-qr="${esc(p)}">${esc(p)}</button>`).join('')}</div>
@@ -372,6 +377,78 @@ const courierChat = (name, presets) => { const msgs = [['them', presets[0]]];
     const send = v => { if (!v) return; msgs.push(['me', v], ['them', 'OK, got it 👍'.replace(' 👍', '') ]); paint(); $('cMsg').focus(); };
     $('cSend').onclick = () => send($('cMsg').value.trim()); sheet.querySelectorAll('[data-qr]').forEach(b => b.onclick = () => send(b.dataset.qr)); };
   paint(); };
+/* ───────── the real status of an order: food, express, water, flowers ─────────
+   o.srv = {status, reason, courier, deliveredAt, refunded, out, empties, address} is the server's word on it, kept with the order so
+   every screen says the same and the last known status stays when the connection drops. Orders the server does not know (samples
+   from ?demo=full, the offline prototype) have no o.srv and go on with the timer, like market and rides.
+   The words of each service are in SVC[..].real; what the swipe home and the panels share is in /js/orders.js.
+   reason, courier and address are written by people: always through esc(). */
+const realOf = j => ({status:j.status, reason:j.reason ?? null, courier:j.courier ?? null, deliveredAt:j.deliveredAt ? new Date(j.deliveredAt).getTime() : null, refunded:+j.refunded || 0,
+  out:(j.out || []).map(x => ({k:x.k, amount:+x.amount})), empties:+j.empties || 0, address:j.address ?? null});
+const realStages = o => o.mode === 'pickup' ? [['Order sent'], ['Preparing'], ['Ready to collect'], ['Picked up']] : SVC[o.svc].stages;
+const realSlot = o => ORDERS.when(o.svc, o.at, o.sched, NOW()) ?? esc(o.sched);
+const realHead = o => { const s = o.srv.status; return s === 'cancelled' ? 'Cancelled' : ORDERS.failed(s) ? ORDERS.failedHead(s) : o.sched && s === 'placed' ? 'Scheduled' : o.sched && s === 'accepted' ? 'Accepted for ' + realSlot(o) : realStages(o)[orderStage(o)][0]; };
+/* minutes left by the store's own estimate; 0 when it is planned for later or the estimate has passed */
+const realMin = o => o.sched || orderDone(o) || o.srv.status === 'ready' && o.mode === 'pickup' ? 0 : Math.max(0, Math.ceil(o.etaMin - (NOW() - o.at) / 60000));
+const backTo = (o, v) => o.pay === 'balance' ? tl(v) + ' is back in your SwipeFinance balance.' : tl(v) + ' goes back to your card in 3–5 working days.';
+const realRefund = o => o.pay === 'door' ? 'You were not charged.' : backTo(o, o.total - (o.srv.refunded || 0));
+const realSub = o => { const s = o.srv, c = SVC[o.svc].real, who = s.courier && esc(s.courier), slot = o.sched ? 'For ' + realSlot(o) + '. ' : '';
+  if (s.status === 'rejected') return `${s.reason ? `${c.who} said: “${esc(s.reason)}”. ` : c.who + ' could not take your order. '}${realRefund(o)}`;
+  if (s.status === 'undelivered') return `The courier could not deliver your order. ${ORDERS.WHY[s.reason] ? ORDERS.WHY[s.reason] + '. ' : ''}${realRefund(o)}`;
+  if (s.status === 'cancelled') return realRefund(o);
+  if (s.status === 'delivered') return (o.mode === 'pickup' ? 'Picked up' : 'Delivered' + (c.to ? c.to(o) : '')) + (s.deliveredAt ? ' at ' + hm(s.deliveredAt) : '') + '.' + (c.end || '');
+  const t = s.status === 'placed' ? c.placed : s.status === 'accepted' ? (o.sched ? c.who + ' has accepted your order' : c.working) :
+    s.status === 'picked_up' ? (who ? who + ' has your order' : 'Your courier picked it up') : o.mode === 'pickup' ? 'Your order is waiting for you at the restaurant' : who ? c.packed + '. ' + who + ' is coming to collect it' : c.packed + ' and waiting for a courier';
+  return (s.status === 'accepted' ? '' : slot) + t + (realMin(o) ? ` · about ${realMin(o)} min` : o.sched ? '.' : ''); };
+/* the courier's card, in the step before the last one */
+const onTheWay = (o, st) => { if (orderDone(o) || st !== realStages(o).length - 2) return ''; const n = esc(o.srv?.courier || '');
+  return `<div class="card" style="margin-bottom:12px"><div class="driver"><span class="av" aria-hidden="true">${n ? esc([...o.srv.courier][0]) : ico(I.user)}</span><div style="flex:1"><b style="margin:0">${n || 'Your courier'}</b><small class="d">On the way</small></div></div></div>`; };
+
+/* items the store took out because it did not have them */
+const outOf = (o, l) => o.srv?.out?.find(x => x.k === l.k);
+const outSum = o => (o.srv?.out || []).reduce((a, x) => a + x.amount, 0);
+const nowTotal = o => o.total - outSum(o);
+const outRows = o => (o.lines || []).filter(l => outOf(o, l)).map(l => ['Out of stock: ' + esc(ITEMS[l.item].n), '−' + tl(outOf(o, l).amount)]);
+const outNote = o => { const L = (o.lines || []).filter(l => outOf(o, l)); if (!L.length || orderOff(o)) return ''; const v = outSum(o);
+  return `<div class="card" id="outNote" style="margin-bottom:12px"><small>Out of stock</small><b>${L.map(l => esc(l.q + ' × ' + ITEMS[l.item].n)).join(', ')}</b><small class="d">${o.pay === 'door' ? (orderDone(o) ? 'You paid ' : 'You pay ') + tl(v) + ' less at the door.' : backTo(o, v)}</small></div>`; };
+
+/* help before the order is there: the server refunds only delivered orders */
+const helpLater = o => bar('Help with this order') + `<div class="pad"><h2 class="h">${orderOff(o) ? realHead(o) : 'Not delivered yet'}</h2><p class="body">${esc(o.title)} · ${o.id}</p>
+  <p class="body">${orderOff(o) ? realSub(o) : 'You can report a missing or wrong item here once your order is delivered.' + (o.srv.status === 'placed' ? ` Until ${lcf(SVC[o.svc].real.who)} accepts it, you can cancel it on the order page.` : '')}</p>
+  <div class="sh"><h2>Other help</h2></div><div class="list"><button type="button" class="row" data-sheet="chat"><span class="tk" aria-hidden="true">${ico(I.chat)}</span><span class="main"><b>Chat with support</b><small>Usually answers in 2 minutes, 24/7</small></span></button></div></div>${note()}`;
+
+/* asking the server: every 4 seconds on the tracking page, every 15 on Home and Activity while an order is open.
+   One request at a time, none while the page is hidden, and nothing is saved or repainted unless something changed. */
+let asking = false, realGen = 0;
+const openReal = () => S.orders.some(o => o.srv && !orderDone(o));
+/* told once per order, see ORDERS.failedNote. rejAt is when the customer's app first heard that the order failed; the home cards
+   show it for two minutes from then. */
+const tellFailed = (o, status) => { o.rejAt = NOW(); const n = ORDERS.failedNote(o, status); if (!S.inbox.some(x => x.id === n.id)) S.inbox.unshift(n); };
+const justFailed = () => S.orders.find(o => ORDERS.failed(o.srv?.status) && NOW() - (o.rejAt || 0) < 120000);
+const takeReal = rows => { const ids = []; let money = false;
+  for (const j of rows) { const o = ORDERS.has(j.svc) && S.orders.find(x => x.id === j.id); if (!o) continue;
+    const n = realOf(j), was = o.srv && realOf(o.srv);
+    if (was && JSON.stringify(was) === JSON.stringify(n)) continue;
+    o.srv = n; o.status = n.status === 'cancelled' ? 'cancelled' : 'placed'; ids.push(o.id);
+    if (ORDERS.failed(n.status) && was?.status !== n.status) tellFailed(o, n.status);
+    if (was && (was.refunded !== n.refunded || was.status !== n.status && (ORDERS.failed(n.status) || n.status === 'cancelled'))) money = true; }
+  return {ids, money}; };
+const askReal = async id => { if (asking || !API.online || !API.ready || document.hidden) return; asking = true; const gen = realGen;
+  try { const r = await API.req('GET', '/api/services/orders' + (id ? '/' + encodeURIComponent(id) : '')); if (gen !== realGen) return; // answered before a step of our own went through
+    const {ids, money} = takeReal([].concat(r)); if (!ids.length) return;
+    if (money) await API.req('GET', '/api/state/svc').then(s => { API.overlay = {...API.overlay, balances:s.balances}; }).catch(() => {}); // the refund
+    save(); const [r0, arg] = (location.hash.slice(1) || 'home').split('/');
+    if (['home', 'orders', 'inbox'].includes(r0) || ['track', 'help'].includes(r0) && ids.includes(decodeURIComponent(arg || ''))) rerender(); // other screens may hold typed text
+  } catch (e) { /* no connection: the last known status stays */ } finally { asking = false; } };
+const realCancelled = o => { realGen++; o.srv.status = 'cancelled'; };
+const followReal = o => { if (orderDone(o)) return; let shown = realSub(o); askReal(o.id);
+  TICK = setInterval(() => { askReal(o.id); const t = realSub(o), e = $('tSub'); if (e && t !== shown) { shown = t; e.innerHTML = t; } }, 4000); };
+const onLists = () => ['home', 'orders'].includes(ROUTE.split('/')[0]);
+setInterval(() => { if (onLists() && openReal()) askReal(); }, 15000);
+setInterval(() => { const c = ROUTE === 'home' && document.querySelector('.live'); if (c && !justFailed() && S.orders.some(o => 'track/' + o.id === c.dataset.go && ORDERS.failed(o.srv?.status))) rerender(); }, 5000); // its two minutes are over
+addEventListener('hashchange', () => { if (onLists() && openReal()) askReal(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden || !openReal()) return; if (onLists()) askReal(); else if (ROUTE.startsWith('track/')) askReal(decodeURIComponent(ROUTE.slice(6))); });
+API.whenReady().then(() => { if (S.orders.some(o => ORDERS.has(o.svc) && !(o.srv && orderDone(o)))) askReal(); });
 /* swipe food — benchmarks: Uber Eats, DoorDash, Yemeksepeti, Getir Yemek */
 SVC.food = {name:'Food', home:'food', prefix:'F', tag:() => tagOf('food'), plusFreeOver:300, smallOrder:25, serviceFee:0.02, tips:[0, 20, 40, 60], payAtDoor:true,
   modes:[['delivery', 'Delivery'], ['pickup', 'Pickup']], dropoff:true, notePh:'For example: no onions, sauce on the side',
@@ -381,72 +458,10 @@ SVC.food = {name:'Food', home:'food', prefix:'F', tag:() => tagOf('food'), plusF
   cartExtras:st => `<div class="sh"><h2>Extras</h2></div>${sw('utensils', 'Cutlery and napkins', 'Off by default to cut waste', S.utensils)}
     <button type="button" class="row" data-go="group/${st.id}"><span class="tk" aria-hidden="true">${ico(I.users)}</span><span class="main"><b>${GROUP && GROUP.store === st.id ? 'Group order is open' : 'Start a group order'}</b><small>${GROUP && GROUP.store === st.id ? pl(GROUP.people.length, 'person', 'people') + ' added items' : 'Share a link, everyone adds their own food'}</small></span></button>`,
   trackExtras:(o, st) => orderOff(o) ? '' : o.mode === 'pickup' ? `<div class="card" style="margin-bottom:12px"><small>Pick up at</small><b>${esc(STORES[o.store].n)}</b><small class="d">${esc(STORES[o.store].addr)}. Show order number ${o.id.slice(-4)} at the counter.</small></div>` :
-    st >= 2 && !orderDone(o) ? foodCourier(o) : o.extra.dropPhoto || (orderDone(o) && o.dropoff === 'leave') ? '<p class="body">Left at the door. Photo sent to your notifications.</p>' : ''
+    onTheWay(o, st) || (o.extra.dropPhoto || (orderDone(o) && o.dropoff === 'leave') ? '<p class="body">Left at the door. Photo sent to your notifications.</p>' : ''),
+  real:{who:'The restaurant', placed:'Waiting for the restaurant to accept', working:'The restaurant is cooking your order', packed:'Packed', end:' Enjoy your meal.'}
 };
-const courierCard = (n, v, r) => `<div class="card" style="margin-bottom:12px"><div class="driver"><span class="av" aria-hidden="true">${n[0]}</span><div style="flex:1"><b style="margin:0">${n}</b><small class="d">${v} · ★ ${r}</small></div>
-  <button class="ic" type="button" id="chatC" aria-haspopup="dialog" aria-label="Message ${n}">${ico(I.chat)}</button><button class="ic" type="button" data-msg="Calling ${n} through a hidden number" aria-label="Call ${n}">${ico(I.phone)}</button></div></div>`;
 let GROUP = null;
-
-/* ───────── the real status of a food order ─────────
-   o.srv = {status, reason, courier, deliveredAt, refunded} is the server's word on it, kept with the order so every screen says
-   the same and the last known status stays when the connection drops. Orders the server does not know (samples from
-   ?demo=full, the offline prototype) have no o.srv and go on with the timer, like the other services.
-   reason and courier are written by other people: always through esc(). */
-const foodStages = o => o.mode === 'pickup' ? [['Order sent'], ['Preparing'], ['Ready to collect'], ['Picked up']] : SVC.food.stages;
-const foodStage = o => ({placed:0, accepted:1, ready:o.mode === 'pickup' ? 2 : 1, picked_up:2, delivered:3})[o.srv.status] ?? -1;
-const dayNo = t => Math.floor((t + 3 * 3600e3) / 864e5); // Istanbul days
-/* the slot was chosen on the day of the order, so "tomorrow" becomes "today" a day later */
-const foodSlot = o => { const [d, h] = String(o.sched).split('-'); if (!/^\d+$/.test(d) || !/^\d+$/.test(h)) return esc(o.sched);
-  const off = dayNo(o.at) + +d - dayNo(NOW()); return `${off === 0 ? 'today' : off === 1 ? 'tomorrow' : dayLabel(off)} ${h}:00–${+h + 1}:00`; };
-const foodHead = o => { const s = o.srv.status; return s === 'cancelled' ? 'Cancelled' : s === 'rejected' ? 'Rejected' : o.sched && s === 'placed' ? 'Scheduled' : o.sched && s === 'accepted' ? 'Accepted for ' + foodSlot(o) : foodStages(o)[foodStage(o)][0]; };
-/* minutes left by the store's own estimate; 0 when it is planned for later or the estimate has passed */
-const foodMin = o => o.sched || orderDone(o) || o.srv.status === 'ready' && o.mode === 'pickup' ? 0 : Math.max(0, Math.ceil(o.etaMin - (NOW() - o.at) / 60000));
-const foodRefund = o => { const v = tl(o.total - (o.srv.refunded || 0)); return o.pay === 'balance' ? v + ' is back in your SwipeFinance balance.' : o.pay === 'card' ? v + ' goes back to your card in 3–5 working days.' : 'You were not charged.'; };
-const foodSub = o => { const s = o.srv, who = s.courier && esc(s.courier), slot = o.sched ? 'For ' + foodSlot(o) + '. ' : '';
-  if (s.status === 'rejected') return `${s.reason ? `The restaurant said: “${esc(s.reason)}”. ` : 'The restaurant could not take your order. '}${foodRefund(o)}`;
-  if (s.status === 'cancelled') return foodRefund(o);
-  if (s.status === 'delivered') return (o.mode === 'pickup' ? 'Picked up' : 'Delivered') + (s.deliveredAt ? ' at ' + hm(s.deliveredAt) : '') + '. Enjoy your meal.';
-  const t = s.status === 'placed' ? 'Waiting for the restaurant to accept' : s.status === 'accepted' ? (o.sched ? 'The restaurant has accepted your order' : 'The restaurant is cooking your order') :
-    s.status === 'picked_up' ? (who ? who + ' has your order' : 'Your courier picked it up') : o.mode === 'pickup' ? 'Your order is waiting for you at the restaurant' : who ? 'Packed. ' + who + ' is coming to collect it' : 'Packed and waiting for a courier';
-  return (s.status === 'accepted' ? '' : slot) + t + (foodMin(o) ? ` · about ${foodMin(o)} min` : o.sched ? '.' : ''); };
-const foodCourier = o => { const n = esc(o.srv?.courier || ''); return `<div class="card" style="margin-bottom:12px"><div class="driver"><span class="av" aria-hidden="true">${n ? esc([...o.srv.courier][0]) : ico(I.user)}</span><div style="flex:1"><b style="margin:0">${n || 'Your courier'}</b><small class="d">On the way to you</small></div></div></div>`; };
-/* help before the food is there: the server refunds only delivered orders */
-const foodHelpLater = o => bar('Help with this order') + `<div class="pad"><h2 class="h">${orderOff(o) ? foodHead(o) : 'Not delivered yet'}</h2><p class="body">${esc(o.title)} · ${o.id}</p>
-  <p class="body">${orderOff(o) ? foodSub(o) : 'You can report a missing or wrong item here once your order is delivered.' + (o.srv.status === 'placed' ? ' Until the restaurant accepts it, you can cancel it on the order page.' : '')}</p>
-  <div class="sh"><h2>Other help</h2></div><div class="list"><button type="button" class="row" data-sheet="chat"><span class="tk" aria-hidden="true">${ico(I.chat)}</span><span class="main"><b>Chat with support</b><small>Usually answers in 2 minutes, 24/7</small></span></button></div></div>${note()}`;
-
-/* asking the server: every 4 seconds on the tracking page, every 15 on Home and Activity while a food order is open.
-   One request at a time, none while the page is hidden, and nothing is saved or repainted unless something changed. */
-let asking = false, foodGen = 0;
-const openFood = () => S.orders.some(o => o.srv && !orderDone(o));
-/* a rejection is told once per order: the id is the order's own, so a reload, another tab or the swipe home can not repeat it.
-   rejAt is when the customer's app first heard; the home cards show the rejection for two minutes from then. */
-const tellRejected = o => { o.rejAt = NOW(); const id = 'rej-' + o.id; if (!S.inbox.some(n => n.id === id)) S.inbox.unshift({id, t:'Food: order rejected', d:`${o.title} · see why and where your money is`, go:'track/' + o.id, read:false}); };
-const justRejected = () => S.orders.find(o => o.srv?.status === 'rejected' && NOW() - (o.rejAt || 0) < 120000);
-const takeFood = rows => { const ids = []; let money = false;
-  for (const j of rows) { const o = j.svc === 'food' && S.orders.find(x => x.id === j.id); if (!o) continue;
-    const n = {status:j.status, reason:j.reason ?? null, courier:j.courier ?? null, deliveredAt:j.deliveredAt ? Date.parse(j.deliveredAt) : null, refunded:+j.refunded || 0}, was = o.srv;
-    if (was && Object.keys(n).every(k => (was[k] ?? null) === n[k])) continue;
-    o.srv = n; o.status = n.status === 'cancelled' ? 'cancelled' : 'placed'; ids.push(o.id);
-    if (n.status === 'rejected' && was?.status !== 'rejected') tellRejected(o);
-    if (was && was.status !== n.status && ['rejected', 'cancelled'].includes(n.status)) money = true; }
-  return {ids, money}; };
-const askFood = async id => { if (asking || !API.online || !API.ready || document.hidden) return; asking = true; const gen = foodGen;
-  try { const r = await API.req('GET', '/api/services/orders' + (id ? '/' + encodeURIComponent(id) : '')); if (gen !== foodGen) return; // answered before a cancel went through
-    const {ids, money} = takeFood([].concat(r)); if (!ids.length) return;
-    if (money) await API.req('GET', '/api/state/svc').then(s => { API.overlay = {...API.overlay, balances:s.balances}; }).catch(() => {}); // the refund
-    save(); const [r0, arg] = (location.hash.slice(1) || 'home').split('/');
-    if (['home', 'orders', 'inbox'].includes(r0) || ['track', 'help'].includes(r0) && ids.includes(decodeURIComponent(arg || ''))) rerender(); // other screens may hold typed text
-  } catch (e) { /* no connection: the last known status stays */ } finally { asking = false; } };
-const foodCancelled = o => { foodGen++; o.srv.status = 'cancelled'; };
-const followFood = o => { if (orderDone(o)) return; let shown = foodSub(o); askFood(o.id);
-  TICK = setInterval(() => { askFood(o.id); const t = foodSub(o), e = $('tSub'); if (e && t !== shown) { shown = t; e.innerHTML = t; } }, 4000); };
-const onLists = () => ['home', 'orders'].includes(ROUTE.split('/')[0]);
-setInterval(() => { if (onLists() && openFood()) askFood(); }, 15000);
-setInterval(() => { const c = ROUTE === 'home' && document.querySelector('.live'); if (c && !justRejected() && S.orders.some(o => 'track/' + o.id === c.dataset.go && o.srv?.status === 'rejected')) rerender(); }, 5000); // its two minutes are over
-addEventListener('hashchange', () => { if (onLists() && openFood()) askFood(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden || !openFood()) return; if (onLists()) askFood(); else if (ROUTE.startsWith('track/')) askFood(decodeURIComponent(ROUTE.slice(6))); });
-API.whenReady().then(() => { if (S.orders.some(o => o.svc === 'food' && !(o.srv && orderDone(o)))) askFood(); });
 
 addStore({id:'b-burger', svc:'food', n:'Burger Yard', mono:'BY', cuisine:'Burgers', area:'Moda', addr:'Moda Caddesi 12, Kadıköy', rating:4.7, reviews:2841, eta:[20, 30], fee:29, min:200, price:2, diet:['halal'], offer:'20% off orders over ₺500', deal:{pct:20, min:500}, pickup:false, hours:'11:00–01:00', items:[
   {id:'f1', sec:'Popular', n:'Smash burger', d:'Two smashed beef patties, cheddar, pickles, house sauce', price:385, pop:1, rate:96, opts:[{n:'Side', req:1, c:[['No side', 0], ['Fries', 65], ['Sweet potato fries', 85]]}, {n:'Extras', max:3, c:[['Extra patty', 110], ['Bacon (beef)', 60], ['Jalapeños', 20]]}]},
@@ -525,13 +540,13 @@ R.whattoeat = () => { const picks = [['f52', 'You often order breakfast on Satur
   <div class="list" style="margin-top:16px">${picks.map(([id]) => { const it = ITEMS[id]; return `<button type="button" class="row" data-go="store/${it.store}"><span class="tk" aria-hidden="true">${ico(I.food)}</span><span class="main"><b>${esc(it.n)}</b><small>${esc(STORES[it.store].n)} · ${tl(it.price)}</small></span></button>`; }).join('')}</div></div>${note()}`; };
 /* swipe express — benchmarks: Getir, Getir Büyük, Instacart, Gopuff */
 SVC.express = {name:'Express', home:'store/x-swipe', prefix:'X', tag:() => tagOf('express'), plusFreeOver:250, smallOrder:30, bag:4, replacements:true, minBar:true, tips:[0, 15, 30, 45], itemNote:false, stageMs:12000,
+  real:{who:'The store', placed:'Waiting for the store to accept', working:'We are picking your items', packed:'Packed'},
   stages:[['Order received', 'We are picking your items'], ['Packed', 'Checked and bagged'], ['On the way', 'Your courier is on the way'], ['Delivered', 'At your door']],
-  doneText:o => 'Delivered at ' + hm(o.at + 3 * 12000) + '.' + (o.extra.repl ? ' One item was replaced; see below.' : ''),
+  doneText:o => 'Delivered at ' + hm(o.at + 3 * 12000) + '.',
   badTags:['Missing item', 'Damaged', 'Short expiry date', 'Wrong replacement', 'Late'],
-  checkoutExtras:st => { const age = (S.carts[st.id] || []).some(l => ITEMS[l.item].age); return `<div class="sh"><h2>If something is out of stock</h2></div><div role="radiogroup" aria-label="Replacements">${Object.entries(REPL).map(([k, l]) => radio('repl', k, S.repl, l, {best:'We pick the closest product and price', pick:'We message you before replacing', refund:'We leave it out and refund it'}[k])).join('')}</div><p class="body">You can set this per item in the basket.</p>${age ? '<p class="risk strong">Your basket has items for 18 and over. Have your ID ready; the courier checks it at the door.</p>' : ''}`; },
+  checkoutExtras:st => { const age = (S.carts[st.id] || []).some(l => ITEMS[l.item].age); return `<div class="sh"><h2>If something is out of stock</h2></div><div role="radiogroup" aria-label="Replacements">${Object.entries(REPL).map(([k, l]) => radio('repl', k, replOf(S.repl), l, REPL_D[k])).join('')}</div><p class="body">This is for every item. You can also choose per item in the basket.</p>${age ? '<p class="risk strong">Your basket has items for 18 and over. Have your ID ready; the courier checks it at the door.</p>' : ''}`; },
   cartExtras:st => `<div class="sh"><h2>Bags</h2></div><p class="body">Paper bags, ₺4 per order. Leave a note if you want no bags and we pack in a box.</p>`,
-  trackExtras:(o, st) => (st >= 1 && o.extra.repl === undefined ? (o.extra.repl = (o.lines || []).some(l => ITEMS[l.item].sub) ? 1 : 0, save(), '') : '') + (o.extra.repl ? `<div class="card" style="margin-bottom:12px"><small>Replaced</small><b>${esc(ITEMS[(o.lines.find(l => ITEMS[l.item].sub) || {}).item]?.sub || '')}</b><small class="d">The item you chose was out of stock, so we used your “${REPL[S.repl]}” setting. Not happy? Report it and get a refund.</small></div>` : '') + (st >= 2 && !orderDone(o) ? courierCard('Selin', 'Electric bike', 4.95) : ''),
-  afterTrack:o => { $('chatC')?.addEventListener('click', () => courierChat('Selin', ['I have your order, 5 minutes away.', 'Please ring the bell', 'Leave it at the door', 'I am coming down'])); }
+  trackExtras:(o, st) => onTheWay(o, st)
 };
 const P = (id, sec, n, price, unit, extra={}) => ({id, sec, n, price, unit, th:extra.th, ...extra, d:extra.d || unit});
 addStore({id:'x-swipe', svc:'express', n:'swipe express', mono:'sx', cuisine:'Groceries in minutes', area:'Moda store', addr:'Moda store, Kadıköy', rating:4.8, reviews:18420, eta:[10, 15], fee:19, min:150, hours:'Open 24 hours', items:[
@@ -565,7 +580,7 @@ const pcard = it => `<div class="pc"><button type="button" class="open" data-ite
 on('xa', v => { XA = v; rerender(); });
 
 /* per-item replacement choice in the basket */
-SVC.express.cartExtras = st => `<div class="sh"><h2>Replacements</h2></div><div role="radiogroup" aria-label="If something is out of stock">${Object.entries(REPL).map(([k, l]) => radio('repl', k, S.repl, l)).join('')}</div><div class="sh"><h2>Bags</h2></div><p class="body">Paper bags, ₺4 per order.</p>`;
+SVC.express.cartExtras = st => `<div class="sh"><h2>Replacements</h2></div><div role="radiogroup" aria-label="If something is out of stock">${Object.entries(REPL).map(([k, l]) => radio('repl', k, replOf(S.repl), l)).join('')}</div><div class="sh"><h2>Bags</h2></div><p class="body">Paper bags, ₺4 per order.</p>`;
 
 /* photo of a paper list -> basket (Getir "Alışveriş Listem"), labelled as generated */
 let XL = null;
@@ -694,14 +709,18 @@ after.mreturn = id => { document.querySelectorAll('[data-ret]').forEach(c => c.a
 SVC.water = {name:'Water', home:'water', prefix:'W', tag:() => tagOf('water'), plusFreeOver:0, payAtDoor:true, itemNote:false, stageMs:15000, tips:[0, 10, 20],
   stages:[['Order sent', 'The dealer is confirming'], ['On the way', 'Your water is on the way'], ['Delivered', 'Delivered and empties collected']],
   doneText:o => 'Delivered. ' + (o.extra.empties ? pl(o.extra.empties, 'empty bottle') + ' taken back.' : ''),
-  slots:st => [0, 1].flatMap(d => [[10, 12], [12, 15], [15, 18], [18, 21]].map(([a, b]) => [d + '-' + a, `${a}:00–${b}:00`, d ? 'Tomorrow' : 'Today', !d && a <= +hm(NOW()).slice(0, 2)])),
-  checkoutExtras:st => { const n = (S.carts[st.id] || []).filter(l => ITEMS[l.item].carboy).reduce((a, l) => a + l.q, 0); if (!n) return '';
-    const emp = CO.extra.empties ?? Math.min(n, S.deposit.own); CO.extra.empties = emp;
-    return `<div class="sh"><h2>Empty bottles</h2></div><p class="body">Give back an empty 19 L bottle of any brand and you pay no deposit for that one. New bottles without an empty: ₺150 deposit each, refunded when you return them.</p>
-    <div class="field"><span class="lbl" id="emptl">Empties I can give back</span><div class="stepper" style="width:180px" role="group" aria-labelledby="emptl"><button type="button" data-empt="-1" aria-label="One fewer empty">−</button><output aria-live="polite">${emp}</output><button type="button" data-empt="1" aria-label="One more empty">+</button></div></div>
-    ${kvl([['Deposit for new bottles', tl(Math.max(0, n - emp) * 150)]])}`; },
-  validate:st => false
+  real:{who:'The dealer', placed:'Waiting for the dealer to accept', working:'The dealer has accepted and is getting your water ready', packed:'Your water is ready'},
+  slots:st => [0, 1].flatMap(d => ORDERS.HOURS.water.map(([a, b]) => [d + '-' + a, `${a}:00–${b}:00`, d ? 'Tomorrow' : 'Today', !d && a <= +hm(NOW()).slice(0, 2)])),
+  deposit:st => (bottles(st) - emptiesOf(st)) * 150, // the server works it out again (Pricing.java)
+  checkoutExtras:st => { const n = bottles(st), emp = CO.extra.empties = emptiesOf(st); if (!n) return '';
+    return `<div class="sh"><h2>Empty bottles</h2></div><p class="body">Give back an empty 19 L bottle of any brand and you pay no deposit for that one. For each bottle without an empty you pay ₺150. Give it back empty with your next order and you pay no deposit for that bottle then.</p>
+    <div class="field"><span class="lbl" id="emptl">Empties I can give back</span><div class="stepper" style="width:180px" role="group" aria-labelledby="emptl"><button type="button" data-empt="-1" aria-label="One fewer empty">−</button><output aria-live="polite">${emp}</output><button type="button" data-empt="1" aria-label="One more empty"${emp >= n ? ' disabled' : ''}>+</button></div></div>
+    ${kvl([['Deposit for new bottles', tl((n - emp) * 150)]])}`; },
+  trackExtras:(o, st) => onTheWay(o, st) + (o.srv?.empties && !orderDone(o) ? `<div class="card" style="margin-bottom:12px"><small>Empty bottles</small><b>Have ${pl(o.srv.empties, 'empty bottle')} ready</b><small class="d">The courier takes them when your water arrives.</small></div>` : '')
 };
+/* 19 L bottles in the basket, and how many empties go back for them: never more than there are bottles */
+const bottles = st => (S.carts[st.id] || []).filter(l => ITEMS[l.item].carboy).reduce((a, l) => a + l.q, 0);
+const emptiesOf = st => Math.min(bottles(st), CO.store === st.id && CO.extra.empties != null ? CO.extra.empties : S.deposit.own);
 addStore({id:'w-erikli', svc:'water', n:'Erikli dealer, Moda', mono:'Er', cuisine:'Spring water · pH 7.3', area:'Moda', addr:'Moda dealer', rating:4.7, reviews:2210, eta:[30, 60], fee:0, min:0, ph:7.3, hours:'08:00–23:00', items:[
   {id:'w1', sec:'Carboys', n:'Erikli 19 L carboy', d:'Spring water, pH 7.3', price:145, carboy:1, info:[['pH', '7.3'], ['Source', 'Uludağ, Bursa']]},
   {id:'w2', sec:'Bottles', n:'Erikli 5 L', d:'4 bottles', price:139},
@@ -723,7 +742,7 @@ R.water = () => { const L = Object.values(STORES).filter(s => s.svc === 'water')
   <div class="list" style="margin-top:8px">${L.map(s => `<button type="button" class="store" data-go="store/${s.id}"><span class="lg" aria-hidden="true">${s.mono}${API.pic(s.id)}</span><span class="main"><b>${esc(s.n)}</b><small>pH ${s.ph} · ★ ${s.rating} · ${s.eta[0]}–${s.eta[1]} min</small></span><span class="val"><b>${tl0(c19(s))}</b><small>19 L</small></span></button>`).join('')}</div>
   ${kvl([['Your empties at home', pl(S.deposit.own, 'bottle')], ['Payment', 'Online or at the door']])}</div>${note()}`; };
 on('ws', v => { WS = v; rerender(); });
-on('empt', d => { CO.extra.empties = Math.max(0, (CO.extra.empties || 0) + +d); rerender(); });
+on('empt', d => { CO.extra.empties = Math.max(0, emptiesOf(STORES[CO.store]) + +d); rerender(); });
 let WSUB = null;
 R.wsub = () => { WSUB = WSUB || (S.waterSub ? {...S.waterSub} : {item:'w1', q:2, every:7, day:'Saturday', slot:'10-12'});
   return bar('Water subscription') + `<div class="pad"><h2 class="h">${S.waterSub ? 'Your subscription' : 'Set up a subscription'}</h2><p class="body">Billed on each delivery, not in advance. Skip, pause or cancel any time.</p>
@@ -741,23 +760,31 @@ on('wsave', () => { S.waterSub = {...WSUB}; save(); WSUB = null; say('Subscripti
 on('wcancel', () => { openSheet(`<h2 id="sheetT">Cancel your subscription?</h2><p class="body">No more automatic deliveries. Your empties stay with you; return them with any order.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" data-wcyes>Cancel subscription</button><button type="button" class="btn secondary" data-close>Keep it</button></div>`); });
 on('wcyes', () => { S.waterSub = null; WSUB = null; save(); closeSheet(); say('Subscription cancelled'); go('water'); });
 /* swipe flowers — benchmarks: Çiçeksepeti, Bloom & Wild, Interflora */
-SVC.flowers = {name:'Flowers', home:'flowers', prefix:'C', tag:() => tagOf('flowers'), plusFreeOver:0, itemNote:false, stageMs:20000, toLabel:'Send to', placeLabel:'Pay and send',
+SVC.flowers = {name:'Flowers', home:'flowers', prefix:'C', tag:() => tagOf('flowers'), plusFreeOver:0, itemNote:false, stageMs:20000, recipient:true, placeLabel:'Pay and send',
   stages:[['Order received', 'The florist has your order'], ['Being arranged', 'Your bouquet is being made'], ['On the way', 'With the courier'], ['Delivered', 'Delivered to the recipient']],
-  doneText:o => `Delivered to ${esc(o.extra.to || 'the recipient')}. We sent you the photo the courier took.`,
-  slots:st => [0, 1, 2].flatMap(d => [[10, 14], [14, 18], [18, 21]].map(([a, b]) => [d + '-' + a, `${a}:00–${b}:00`, dayLabel(d), (!d && a + 1 <= +hm(NOW()).slice(0, 2)) || (!d && +hm(NOW()).slice(0, 2) >= 17)])),
+  doneText:o => `Delivered to ${esc(o.extra.to || 'the recipient')}.`,
+  real:{who:'The florist', placed:'Waiting for the florist to accept', working:'Your bouquet is being made', packed:'Your bouquet is ready', to:o => ' to ' + esc(o.extra.to || 'the recipient')},
+  slots:st => [0, 1, 2].flatMap(d => ORDERS.HOURS.flowers.map(([a, b]) => [d + '-' + a, `${a}:00–${b}:00`, dayLabel(d), (!d && a + 1 <= +hm(NOW()).slice(0, 2)) || (!d && +hm(NOW()).slice(0, 2) >= 17)])),
   checkoutExtras:st => { const e = CO.extra; e.anon = e.anon || false;
     return `<div class="sh"><h2>Recipient</h2></div><div class="field"><label for="fTo">Name</label><input id="fTo" class="inp" autocomplete="off" value="${esc(e.to || '')}"><p class="err" id="fToErr" hidden></p></div>
     <div class="field"><label for="fPh">Phone</label><span class="hint">Only for the courier, if nobody answers the door.</span><input id="fPh" class="inp" type="tel" inputmode="tel" autocomplete="off" value="${esc(e.ph || '')}" placeholder="05xx xxx xx xx"><p class="err" id="fPhErr" hidden></p></div>
     <div class="field"><label for="fAd">Their address</label><input id="fAd" class="inp" autocomplete="off" value="${esc(e.ad || '')}" placeholder="Street, number, flat, district"><p class="err" id="fAdErr" hidden></p></div>
     <div class="sh"><h2>Card message</h2></div><div class="field"><label for="fMsg" class="vh">Card message</label><textarea id="fMsg" class="giftmsg" maxlength="200" aria-describedby="fMsgC">${esc(e.msg || '')}</textarea><span class="hint" id="fMsgC" style="margin-top:6px">${(e.msg || '').length} of 200 characters · printed on a card</span></div>
     ${sw('anon', 'Send anonymously', 'Your name is not on the card or the delivery note', e.anon).replace('data-sw="anon"', 'data-fanon')}
-    <p class="body">Same-day delivery for orders before 17:00. You can change the address until the courier leaves.</p>`; },
+    <p class="body">Same-day delivery for orders before 17:00. You can change the address until the courier picks the flowers up.</p>`; },
   afterCheckout:st => { [['fTo', 'to'], ['fPh', 'ph'], ['fAd', 'ad'], ['fMsg', 'msg']].forEach(([id, k]) => $(id).addEventListener('input', e => { CO.extra[k] = e.target.value; if (id === 'fMsg') $('fMsgC').textContent = e.target.value.length + ' of 200 characters · printed on a card'; })); },
   validate:st => { const e = CO.extra; let bad = 0; const chk = (id, ok, m) => { showErr(id, ok ? '' : m); if (!ok && !bad) { bad = 1; $(id).focus(); } };
     chk('fTo', (e.to || '').trim().length >= 2, 'Enter the recipient’s name.'); chk('fPh', /^0?5\d{2}\s?\d{3}\s?\d{2}\s?\d{2}$/.test((e.ph || '').trim()), 'Enter a mobile number like 0532 123 45 67.'); chk('fAd', (e.ad || '').trim().length >= 8, 'Enter the full address.');
     return bad; },
-  trackExtras:(o, st) => `<div class="card" style="margin-bottom:12px"><small>To ${esc(o.extra.to || '')}${o.extra.anon ? ' · anonymous' : ''}</small><b>${esc(o.extra.ad || '')}</b><small class="d">“${esc(o.extra.msg || 'No message')}”</small>${st < 2 ? '<button type="button" class="btn secondary" data-msg="Address change sent to the florist" style="margin-top:8px">Change address</button>' : ''}</div>`
+  trackExtras:(o, st) => onTheWay(o, st) + `<div class="card" style="margin-bottom:12px"><small>To ${esc(o.extra.to || '')}${o.extra.anon ? ' · anonymous' : ''}</small><b>${esc(o.srv?.address || o.extra.ad || '')}</b><small class="d">“${esc(o.extra.msg || 'No message')}”</small>${o.srv && ['placed', 'accepted', 'ready'].includes(o.srv.status) ? `<button type="button" class="btn secondary" data-faddr="${o.id}" aria-haspopup="dialog" style="margin-top:8px">Change address</button>` : ''}</div>`
 };
+on('faddr', id => { const o = S.orders.find(x => x.id === id);
+  openSheet(`<h2 id="sheetT">Change address</h2><p class="body">Possible until the courier has picked the flowers up. The delivery time stays the same.</p><div class="field" style="margin-top:12px"><label for="address">Their address</label><input id="address" class="inp" autocomplete="off" maxlength="300" aria-describedby="addressErr" value="${esc(o.srv.address || o.extra.ad || '')}"><p class="err" id="addressErr" hidden></p></div>
+  <button type="button" class="btn primary full" id="faGo">Save address</button>`);
+  $('faGo').addEventListener('click', async () => { const v = $('address').value.trim(), b = $('faGo'); if (v.length < 8) { showErr('address', 'Enter the full address.'); return $('address').focus(); }
+    b.disabled = true; const r = await API.cmd('/api/services/orders/' + id + '/address', {address:v}, showErr); b.disabled = false;
+    if (!r?.status) { if ($('addressErr')?.hidden !== false) { closeSheet(); askReal(id); } return; } // too late: the toast says why, the page catches up
+    realGen++; o.srv = realOf(r); o.extra.ad = o.srv.address; save(); closeSheet(); say('Address changed'); rerender(); }); });
 SVC.flowers.timing = true;
 addStore({id:'c-flora', svc:'flowers', n:'Atelier Flora', mono:'AF', cuisine:'Florist', area:'Moda', addr:'Moda florist', rating:4.8, reviews:3120, eta:[120, 240], fee:0, min:0, items:[
   {id:'c1', sec:'Bouquets', n:'Seasonal tulip bouquet', d:'15 tulips, mixed colours', price:890, occ:['birthday', 'thanks', 'love'], opts:[{n:'Size', req:1, def:'Standard', c:[['Standard', 0], ['Large, 25 stems', 450]]}, {n:'Add a gift', max:3, c:[['Chocolate box', 290], ['Glass vase', 220], ['Balloon', 120]]}], pop:1},
@@ -889,8 +916,8 @@ after.rate = id => { _afterRate(id); const o = S.orders.find(x => x.id === id); 
 /* Activity, one search, account, addresses, swipe+, notifications */
 let ACTF = 'all';
 R.orders = () => { const L = S.orders.filter(o => ACTF === 'all' || o.svc === ACTF); const act = L.filter(o => !orderDone(o) || o.sched && !o.srv && o.status !== 'cancelled'), past = L.filter(o => !act.includes(o));
-  const row = o => { const c = SVC[o.svc]; const st = o.srv ? (o.sched && o.srv.status === 'accepted' ? 'Accepted' : foodHead(o)) : o.status === 'cancelled' ? 'Cancelled' : o.sched ? 'Scheduled' : orderDone(o) ? (o.svc === 'ride' ? 'Completed' : 'Delivered') : c.stages[orderStage(o)]?.[0] || 'Finding driver';
-    return `<button type="button" class="row" data-go="track/${o.id}"><span class="tk" aria-hidden="true">${ico(I[o.svc])}</span><span class="main"><b>${esc(o.title)}</b><small>${c.name} · ${new Date(o.at + 3 * 3600e3).toISOString().slice(5, 10).split('-').reverse().join('/')} · ${o.id}${o.srv && o.sched && !orderDone(o) ? ' · for ' + foodSlot(o) : ''}</small></span><span class="val"><b>${tl(o.total)}</b><small class="stt ${orderOff(o) ? 'cancelled' : orderDone(o) ? 'filled' : 'open'}">${st}</small></span></button>`; };
+  const row = o => { const c = SVC[o.svc]; const st = o.srv ? (o.sched && o.srv.status === 'accepted' ? 'Accepted' : realHead(o)) : o.status === 'cancelled' ? 'Cancelled' : o.sched ? 'Scheduled' : orderDone(o) ? (o.svc === 'ride' ? 'Completed' : 'Delivered') : c.stages[orderStage(o)]?.[0] || 'Finding driver';
+    return `<button type="button" class="row" data-go="track/${o.id}"><span class="tk" aria-hidden="true">${ico(I[o.svc])}</span><span class="main"><b>${esc(o.title)}</b><small>${c.name} · ${new Date(o.at + 3 * 3600e3).toISOString().slice(5, 10).split('-').reverse().join('/')} · ${o.id}${o.srv && o.sched && !orderDone(o) ? ' · for ' + realSlot(o) : ''}</small></span><span class="val"><b>${tl(nowTotal(o))}</b><small class="stt ${orderOff(o) ? 'cancelled' : orderDone(o) ? 'filled' : 'open'}">${st}</small></span></button>`; };
   return top('Activity') + `<div class="pad"><div class="chips" role="group" aria-label="Filter by service" style="margin-top:8px">${[['all', 'All'], ...SVC_ORDER.map(k => [k, SVC[k].name])].map(([k, l]) => `<button type="button" class="chip" data-actf="${k}" aria-pressed="${ACTF === k}">${l}</button>`).join('')}</div>
   ${act.length ? `<div class="sh"><h2>In progress</h2></div><div class="list">${act.map(row).join('')}</div>` : ''}
   <div class="sh"><h2>Past</h2></div><div class="list">${past.map(row).join('') || '<p class="empty">Your orders and trips from every swipe service show up here.</p>'}</div></div>${note()}`; };
@@ -957,7 +984,7 @@ on('note', id => { const n = S.inbox.find(x => x.id === id); n.read = true; save
 { const m = document.querySelector('meta[name="ds-proper-nouns"]'); const extra = new Set();
   const add = t => String(t).split(/[\s,·]+/).forEach(w => { if (/^[A-ZÇĞİÖŞÜ]/.test(w)) extra.add(w.replace(/[^\wÇĞİÖŞÜçğıöşü]/g, '')); });
   Object.values(STORES).forEach(s => add(s.n)); Object.values(SELLERS).forEach(s => add(s.n)); Object.keys(PLACES).forEach(add); S.addrs.forEach(a => { add(a.label); add(a.area); });
-  ['Erikli', 'Hayat', 'Sırma', 'Sütaş', 'Mum', 'Elif', 'Can', 'Deniz', 'Selin', 'Murat', 'Samet', 'Ayşe', 'Mert', 'Zeynep', 'Q', 'Android', 'Bluetooth', 'XL', 'XS', 'S', 'M', 'L', 'Comfort', 'Assist', 'Ride', 'Taxi', 'Express', 'Food', 'Market', 'Water', 'Flowers', 'Activity', 'Search', 'Home', 'Pro', 'USB', 'C'].forEach(w => extra.add(w));
+  ['Erikli', 'Hayat', 'Sırma', 'Sütaş', 'Mum', 'Elif', 'Can', 'Deniz', 'Murat', 'Samet', 'Ayşe', 'Mert', 'Zeynep', 'Q', 'Android', 'Bluetooth', 'XL', 'XS', 'S', 'M', 'L', 'Comfort', 'Assist', 'Ride', 'Taxi', 'Express', 'Food', 'Market', 'Water', 'Flowers', 'Activity', 'Search', 'Home', 'Pro', 'USB', 'C'].forEach(w => extra.add(w));
   extra.forEach(w => PN.add(w));
   m.content += ',' + [...extra].filter(Boolean).join(','); }
 /* ?demo=full seeds baskets and orders in every state, for demos and tests */

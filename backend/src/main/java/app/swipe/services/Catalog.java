@@ -27,7 +27,7 @@ public class Catalog {
   public record Store(String id, String svc, String name, BigDecimal fee, BigDecimal min, boolean pickup, String closed,
                       BigDecimal offerPct, BigDecimal offerMin) {}
 
-  public record Item(String id, String storeId, String name, BigDecimal price, String seller, Integer maxQty, boolean soldOut, JsonNode opts) {}
+  public record Item(String id, String storeId, String name, BigDecimal price, String seller, Integer maxQty, boolean soldOut, JsonNode opts, boolean carboy) {}
 
   public Config config(String svc) {
     return db.sql("select * from service_configs where svc = ?").param(svc).query((rs, i) -> new Config(
@@ -47,9 +47,9 @@ public class Catalog {
   }
 
   public Item item(String id) {
-    return db.sql("select id, store_id, name, price, seller, max_qty, sold_out, opts::text from items where id = ?").param(id)
+    return db.sql("select id, store_id, name, price, seller, max_qty, sold_out, opts::text, data->>'carboy' is not null from items where id = ?").param(id)
         .query((rs, i) -> new Item(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBigDecimal(4), rs.getString(5),
-            (Integer) rs.getObject(6), rs.getBoolean(7), json.readTree(rs.getString(8)))).optional()
+            (Integer) rs.getObject(6), rs.getBoolean(7), json.readTree(rs.getString(8)), rs.getBoolean(9))).optional()
         .orElseThrow(() -> ApiException.notFound("Item " + id));
   }
 

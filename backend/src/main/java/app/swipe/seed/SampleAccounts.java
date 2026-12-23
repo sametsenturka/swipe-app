@@ -68,6 +68,7 @@ public class SampleAccounts implements ApplicationRunner {
   final ServiceOrders orders;
   final ObjectMapper json;
   final Map<String, List<Item>> menu = new LinkedHashMap<>();
+  final java.util.Set<String> bottles = new java.util.HashSet<>(); // 19 L water bottles, which carry a deposit
   final Map<String, BigDecimal> prices = new LinkedHashMap<>();
   final Map<String, String> storeNames = new LinkedHashMap<>(), storeServices = new LinkedHashMap<>(), instrumentNames = new LinkedHashMap<>();
   private final TransactionTemplate tx;
@@ -132,6 +133,7 @@ public class SampleAccounts implements ApplicationRunner {
 
   private void load() {
     menu.clear();
+    bottles.addAll(db.sql("select id from items where data->>'carboy' is not null").query(String.class).list());
     db.sql("select store_id, id, price, opts::text from items where not sold_out order by id").query(rs -> {
       menu.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(new Item(rs.getString(2), rs.getBigDecimal(3), json.readTree(rs.getString(4))));
     });

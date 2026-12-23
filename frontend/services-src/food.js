@@ -7,72 +7,10 @@ SVC.food = {name:'Food', home:'food', prefix:'F', tag:() => tagOf('food'), plusF
   cartExtras:st => `<div class="sh"><h2>Extras</h2></div>${sw('utensils', 'Cutlery and napkins', 'Off by default to cut waste', S.utensils)}
     <button type="button" class="row" data-go="group/${st.id}"><span class="tk" aria-hidden="true">${ico(I.users)}</span><span class="main"><b>${GROUP && GROUP.store === st.id ? 'Group order is open' : 'Start a group order'}</b><small>${GROUP && GROUP.store === st.id ? pl(GROUP.people.length, 'person', 'people') + ' added items' : 'Share a link, everyone adds their own food'}</small></span></button>`,
   trackExtras:(o, st) => orderOff(o) ? '' : o.mode === 'pickup' ? `<div class="card" style="margin-bottom:12px"><small>Pick up at</small><b>${esc(STORES[o.store].n)}</b><small class="d">${esc(STORES[o.store].addr)}. Show order number ${o.id.slice(-4)} at the counter.</small></div>` :
-    st >= 2 && !orderDone(o) ? foodCourier(o) : o.extra.dropPhoto || (orderDone(o) && o.dropoff === 'leave') ? '<p class="body">Left at the door. Photo sent to your notifications.</p>' : ''
+    onTheWay(o, st) || (o.extra.dropPhoto || (orderDone(o) && o.dropoff === 'leave') ? '<p class="body">Left at the door. Photo sent to your notifications.</p>' : ''),
+  real:{who:'The restaurant', placed:'Waiting for the restaurant to accept', working:'The restaurant is cooking your order', packed:'Packed', end:' Enjoy your meal.'}
 };
-const courierCard = (n, v, r) => `<div class="card" style="margin-bottom:12px"><div class="driver"><span class="av" aria-hidden="true">${n[0]}</span><div style="flex:1"><b style="margin:0">${n}</b><small class="d">${v} · ★ ${r}</small></div>
-  <button class="ic" type="button" id="chatC" aria-haspopup="dialog" aria-label="Message ${n}">${ico(I.chat)}</button><button class="ic" type="button" data-msg="Calling ${n} through a hidden number" aria-label="Call ${n}">${ico(I.phone)}</button></div></div>`;
 let GROUP = null;
-
-/* ───────── the real status of a food order ─────────
-   o.srv = {status, reason, courier, deliveredAt, refunded} is the server's word on it, kept with the order so every screen says
-   the same and the last known status stays when the connection drops. Orders the server does not know (samples from
-   ?demo=full, the offline prototype) have no o.srv and go on with the timer, like the other services.
-   reason and courier are written by other people: always through esc(). */
-const foodStages = o => o.mode === 'pickup' ? [['Order sent'], ['Preparing'], ['Ready to collect'], ['Picked up']] : SVC.food.stages;
-const foodStage = o => ({placed:0, accepted:1, ready:o.mode === 'pickup' ? 2 : 1, picked_up:2, delivered:3})[o.srv.status] ?? -1;
-const dayNo = t => Math.floor((t + 3 * 3600e3) / 864e5); // Istanbul days
-/* the slot was chosen on the day of the order, so "tomorrow" becomes "today" a day later */
-const foodSlot = o => { const [d, h] = String(o.sched).split('-'); if (!/^\d+$/.test(d) || !/^\d+$/.test(h)) return esc(o.sched);
-  const off = dayNo(o.at) + +d - dayNo(NOW()); return `${off === 0 ? 'today' : off === 1 ? 'tomorrow' : dayLabel(off)} ${h}:00–${+h + 1}:00`; };
-const foodHead = o => { const s = o.srv.status; return s === 'cancelled' ? 'Cancelled' : s === 'rejected' ? 'Rejected' : o.sched && s === 'placed' ? 'Scheduled' : o.sched && s === 'accepted' ? 'Accepted for ' + foodSlot(o) : foodStages(o)[foodStage(o)][0]; };
-/* minutes left by the store's own estimate; 0 when it is planned for later or the estimate has passed */
-const foodMin = o => o.sched || orderDone(o) || o.srv.status === 'ready' && o.mode === 'pickup' ? 0 : Math.max(0, Math.ceil(o.etaMin - (NOW() - o.at) / 60000));
-const foodRefund = o => { const v = tl(o.total - (o.srv.refunded || 0)); return o.pay === 'balance' ? v + ' is back in your SwipeFinance balance.' : o.pay === 'card' ? v + ' goes back to your card in 3–5 working days.' : 'You were not charged.'; };
-const foodSub = o => { const s = o.srv, who = s.courier && esc(s.courier), slot = o.sched ? 'For ' + foodSlot(o) + '. ' : '';
-  if (s.status === 'rejected') return `${s.reason ? `The restaurant said: “${esc(s.reason)}”. ` : 'The restaurant could not take your order. '}${foodRefund(o)}`;
-  if (s.status === 'cancelled') return foodRefund(o);
-  if (s.status === 'delivered') return (o.mode === 'pickup' ? 'Picked up' : 'Delivered') + (s.deliveredAt ? ' at ' + hm(s.deliveredAt) : '') + '. Enjoy your meal.';
-  const t = s.status === 'placed' ? 'Waiting for the restaurant to accept' : s.status === 'accepted' ? (o.sched ? 'The restaurant has accepted your order' : 'The restaurant is cooking your order') :
-    s.status === 'picked_up' ? (who ? who + ' has your order' : 'Your courier picked it up') : o.mode === 'pickup' ? 'Your order is waiting for you at the restaurant' : who ? 'Packed. ' + who + ' is coming to collect it' : 'Packed and waiting for a courier';
-  return (s.status === 'accepted' ? '' : slot) + t + (foodMin(o) ? ` · about ${foodMin(o)} min` : o.sched ? '.' : ''); };
-const foodCourier = o => { const n = esc(o.srv?.courier || ''); return `<div class="card" style="margin-bottom:12px"><div class="driver"><span class="av" aria-hidden="true">${n ? esc([...o.srv.courier][0]) : ico(I.user)}</span><div style="flex:1"><b style="margin:0">${n || 'Your courier'}</b><small class="d">On the way to you</small></div></div></div>`; };
-/* help before the food is there: the server refunds only delivered orders */
-const foodHelpLater = o => bar('Help with this order') + `<div class="pad"><h2 class="h">${orderOff(o) ? foodHead(o) : 'Not delivered yet'}</h2><p class="body">${esc(o.title)} · ${o.id}</p>
-  <p class="body">${orderOff(o) ? foodSub(o) : 'You can report a missing or wrong item here once your order is delivered.' + (o.srv.status === 'placed' ? ' Until the restaurant accepts it, you can cancel it on the order page.' : '')}</p>
-  <div class="sh"><h2>Other help</h2></div><div class="list"><button type="button" class="row" data-sheet="chat"><span class="tk" aria-hidden="true">${ico(I.chat)}</span><span class="main"><b>Chat with support</b><small>Usually answers in 2 minutes, 24/7</small></span></button></div></div>${note()}`;
-
-/* asking the server: every 4 seconds on the tracking page, every 15 on Home and Activity while a food order is open.
-   One request at a time, none while the page is hidden, and nothing is saved or repainted unless something changed. */
-let asking = false, foodGen = 0;
-const openFood = () => S.orders.some(o => o.srv && !orderDone(o));
-/* a rejection is told once per order: the id is the order's own, so a reload, another tab or the swipe home can not repeat it.
-   rejAt is when the customer's app first heard; the home cards show the rejection for two minutes from then. */
-const tellRejected = o => { o.rejAt = NOW(); const id = 'rej-' + o.id; if (!S.inbox.some(n => n.id === id)) S.inbox.unshift({id, t:'Food: order rejected', d:`${o.title} · see why and where your money is`, go:'track/' + o.id, read:false}); };
-const justRejected = () => S.orders.find(o => o.srv?.status === 'rejected' && NOW() - (o.rejAt || 0) < 120000);
-const takeFood = rows => { const ids = []; let money = false;
-  for (const j of rows) { const o = j.svc === 'food' && S.orders.find(x => x.id === j.id); if (!o) continue;
-    const n = {status:j.status, reason:j.reason ?? null, courier:j.courier ?? null, deliveredAt:j.deliveredAt ? Date.parse(j.deliveredAt) : null, refunded:+j.refunded || 0}, was = o.srv;
-    if (was && Object.keys(n).every(k => (was[k] ?? null) === n[k])) continue;
-    o.srv = n; o.status = n.status === 'cancelled' ? 'cancelled' : 'placed'; ids.push(o.id);
-    if (n.status === 'rejected' && was?.status !== 'rejected') tellRejected(o);
-    if (was && was.status !== n.status && ['rejected', 'cancelled'].includes(n.status)) money = true; }
-  return {ids, money}; };
-const askFood = async id => { if (asking || !API.online || !API.ready || document.hidden) return; asking = true; const gen = foodGen;
-  try { const r = await API.req('GET', '/api/services/orders' + (id ? '/' + encodeURIComponent(id) : '')); if (gen !== foodGen) return; // answered before a cancel went through
-    const {ids, money} = takeFood([].concat(r)); if (!ids.length) return;
-    if (money) await API.req('GET', '/api/state/svc').then(s => { API.overlay = {...API.overlay, balances:s.balances}; }).catch(() => {}); // the refund
-    save(); const [r0, arg] = (location.hash.slice(1) || 'home').split('/');
-    if (['home', 'orders', 'inbox'].includes(r0) || ['track', 'help'].includes(r0) && ids.includes(decodeURIComponent(arg || ''))) rerender(); // other screens may hold typed text
-  } catch (e) { /* no connection: the last known status stays */ } finally { asking = false; } };
-const foodCancelled = o => { foodGen++; o.srv.status = 'cancelled'; };
-const followFood = o => { if (orderDone(o)) return; let shown = foodSub(o); askFood(o.id);
-  TICK = setInterval(() => { askFood(o.id); const t = foodSub(o), e = $('tSub'); if (e && t !== shown) { shown = t; e.innerHTML = t; } }, 4000); };
-const onLists = () => ['home', 'orders'].includes(ROUTE.split('/')[0]);
-setInterval(() => { if (onLists() && openFood()) askFood(); }, 15000);
-setInterval(() => { const c = ROUTE === 'home' && document.querySelector('.live'); if (c && !justRejected() && S.orders.some(o => 'track/' + o.id === c.dataset.go && o.srv?.status === 'rejected')) rerender(); }, 5000); // its two minutes are over
-addEventListener('hashchange', () => { if (onLists() && openFood()) askFood(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden || !openFood()) return; if (onLists()) askFood(); else if (ROUTE.startsWith('track/')) askFood(decodeURIComponent(ROUTE.slice(6))); });
-API.whenReady().then(() => { if (S.orders.some(o => o.svc === 'food' && !(o.srv && orderDone(o)))) askFood(); });
 
 addStore({id:'b-burger', svc:'food', n:'Burger Yard', mono:'BY', cuisine:'Burgers', area:'Moda', addr:'Moda Caddesi 12, Kadıköy', rating:4.7, reviews:2841, eta:[20, 30], fee:29, min:200, price:2, diet:['halal'], offer:'20% off orders over ₺500', deal:{pct:20, min:500}, pickup:false, hours:'11:00–01:00', items:[
   {id:'f1', sec:'Popular', n:'Smash burger', d:'Two smashed beef patties, cheddar, pickles, house sauce', price:385, pop:1, rate:96, opts:[{n:'Side', req:1, c:[['No side', 0], ['Fries', 65], ['Sweet potato fries', 85]]}, {n:'Extras', max:3, c:[['Extra patty', 110], ['Bacon (beef)', 60], ['Jalapeños', 20]]}]},

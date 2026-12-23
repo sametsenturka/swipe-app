@@ -14,12 +14,12 @@ const pl = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
 
 /* ── time: the server's clock, shown in Istanbul ── */
 let SKEW = 0;
-const now = () => Date.now() + SKEW, DAY = 864e5, ist = t => new Date(t + 3 * 3600e3), dayNo = t => Math.floor((t + 3 * 3600e3) / DAY);
+const now = () => Date.now() + SKEW, DAY = 864e5, ist = t => new Date(t + 3 * 3600e3), dayNo = ORDERS.day;
 const MON = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const dayText = n => { const off = n - dayNo(now()), d = new Date(n * DAY); return off === 0 ? 'Today' : off === 1 ? 'Tomorrow' : off === -1 ? 'Yesterday' : d.getUTCDate() + ' ' + MON[d.getUTCMonth()]; };
 const at = iso => { const t = Date.parse(iso); return isNaN(t) ? '' : dayText(dayNo(t)) + ' ' + ist(t).toISOString().slice(11, 16); };
-/** "1-20" is 20:00 the day after the order was placed, so the day is worked out from placedAt. */
-const slot = o => { const m = /^(\d{1,2})-(\d{1,2})$/.exec(o.scheduled || ''); return m ? `${dayText(dayNo(Date.parse(o.placedAt)) + +m[1]).replace(/^[TY]/, c => c.toLowerCase())} ${m[2]}:00–${+m[2] + 1}:00` : esc(o.scheduled); };
+/** "tomorrow 10:00–12:00": how long a delivery time lasts depends on the service. */
+const slot = o => ORDERS.when(o.svc, Date.parse(o.placedAt), o.scheduled, now()) ?? esc(o.scheduled);
 const ago = iso => { const m = Math.max(0, Math.floor((now() - Date.parse(iso)) / 60000)), h = Math.floor(m / 60); return m < 1 ? 'Just now' : m < 60 ? m + ' min ago' : h < 48 ? `${h} h ${m % 60} min ago` : Math.floor(h / 24) + ' days ago'; };
 const since = o => `<span class="ago" data-since="${esc(o.placedAt)}"></span>`; // filled by clock(), so time passing draws nothing again
 const clock = () => document.querySelectorAll('[data-since]').forEach(e => { const t = ago(e.dataset.since); if (e.textContent !== t) e.textContent = t; });
@@ -97,12 +97,15 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet()
 sheet.addEventListener('keydown', e => { if (e.key !== 'Tab') return; const f = [...sheet.querySelectorAll('button,textarea')], i = f.indexOf(document.activeElement);
   if (e.shiftKey && i <= 0) { f[f.length - 1].focus(); e.preventDefault(); } else if (!e.shiftKey && i === f.length - 1) { f[0].focus(); e.preventDefault(); } });
 /** A step that can not be undone asks once more. The sheet stays until the server has answered. */
-const confirmStep = (o, step, title, text, yes) => { openSheet(`<h2 id="sheetT">${title}</h2><p class="body">${text}</p><div class="stack"><button type="button" class="btn primary" id="yes">${yes}</button><button type="button" class="btn secondary" data-close>Not yet</button></div>`, btnSel(o.ref, step));
-  const b = $('yes'); b.addEventListener('click', async () => { if (b.getAttribute('aria-disabled')) return; b.setAttribute('aria-disabled', 'true'); const e = await act(o.ref, step); if (!b.isConnected) return; if (e && e.status === 0) b.removeAttribute('aria-disabled'); else closeSheet(); }); };
+const confirmStep = (o, step, title, text, yes, body, line) => { openSheet(`<h2 id="sheetT">${title}</h2><p class="body">${text}</p><div class="stack"><button type="button" class="btn primary" id="yes">${yes}</button><button type="button" class="btn secondary" data-close>Not yet</button></div>`, btnSel(o.ref, step, line));
+  const b = $('yes'); b.addEventListener('click', async () => { if (b.getAttribute('aria-disabled')) return; b.setAttribute('aria-disabled', 'true'); const e = await act(o.ref, step, body); if (!b.isConnected) return; if (e && e.status === 0) b.removeAttribute('aria-disabled'); else closeSheet(); }); };
 
 /* ── drawing ── */
-const btnSel = (ref, step) => `[data-ref="${CSS.escape(ref)}"][data-step="${step}"]`;
-const btn = (o, step, label, cls, dialog) => `<button type="button" class="btn ${cls}" data-ref="${esc(o.ref)}" data-step="${step}"${dialog ? ' aria-haspopup="dialog"' : ''}${BUSY.has(o.ref) ? ' aria-disabled="true"' : ''}>${label}</button>`;
+const btnSel = (ref, step, line) => `[data-ref="${CSS.escape(ref)}"][data-step="${step}"]${line == null ? '' : `[data-line="${CSS.escape(line)}"]`}`;
+const svcBadge = o => ORDERS.name(o.svc) ? `<span class="badge q" data-svc>${ORDERS.name(o.svc)}</span>` : '';
+const due = o => (+o.total || 0) - (+o.refunded || 0); // what is left of the total after items that were out of stock
+const WHY = Object.entries(ORDERS.WHY);
+const btn = (o, step, label, cls, dialog, line) => `<button type="button" class="btn ${cls}" data-ref="${esc(o.ref)}" data-step="${step}"${line == null ? '' : ` data-line="${esc(line)}"`}${dialog ? ' aria-haspopup="dialog"' : ''}${BUSY.has(o.ref) ? ' aria-disabled="true"' : ''}>${label}</button>`;
 const kv = rows => `<dl class="kv">${rows.filter(Boolean).map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl>`;
 const wide = matchMedia('(min-width:900px)');
 const tabNow = () => { const h = location.hash.slice(1); return C.tabs.some(t => t[0] === h) ? h : C.tabs[0][0]; };
@@ -128,7 +131,7 @@ function paint(force) {
   const html = AUTH ? page() : signInPage(), bar = AUTH ? nav() : '', v = $('view');
   if (bar !== drawnNav) { const f = tabbar.contains(document.activeElement) && document.activeElement.dataset.tab; tabbar.innerHTML = drawnNav = bar; tabbar.hidden = !bar; tabbar.style.gridTemplateColumns = `repeat(${tabbar.children.length || 1},1fr)`; if (f) tabbar.querySelector(`[data-tab="${f}"]`)?.focus(); }
   if (html === drawn) return clock();
-  const f = document.activeElement, inside = v.contains(f), sel = inside && (f.id ? '#' + f.id : f.dataset.step ? btnSel(f.dataset.ref, f.dataset.step) : null);
+  const f = document.activeElement, inside = v.contains(f), sel = inside && (f.id ? '#' + f.id : f.dataset.step ? btnSel(f.dataset.ref, f.dataset.step, f.dataset.line) : null);
   drawn = html; v.className = AUTH ? 'tabs' : ''; v.innerHTML = html; clock();
   if (inside) (sel && document.querySelector(sel) || $('h1')).focus({preventScroll:true});
   if (!AUTH) $('f').addEventListener('submit', signIn);
@@ -163,7 +166,7 @@ document.addEventListener('click', e => { const b = e.target.closest('button'); 
   const again = e.timeStamp - last.t < 600 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 30; if (again) return;
   last = {t:e.timeStamp, x:e.clientX, y:e.clientY};
   if (BUSY.has(d.ref)) return;
-  const o = DATA && DATA.flat().find(x => x.ref === d.ref); if (o) (C.ask[d.step] || (() => act(o.ref, d.step)))(o); });
+  const o = DATA && DATA.flat().find(x => x.ref === d.ref); if (o) (C.ask[d.step] || (() => act(o.ref, d.step)))(o, d); });
 addEventListener('hashchange', () => { closeSheet(); paint(true); scrollTo(0, 0); $('h1').focus({preventScroll:true}); });
 wide.addEventListener('change', () => paint(true));
 setInterval(() => { if (!document.hidden) clock(); }, 10000);

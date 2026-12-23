@@ -1,21 +1,29 @@
 /* swipe flowers — benchmarks: Çiçeksepeti, Bloom & Wild, Interflora */
-SVC.flowers = {name:'Flowers', home:'flowers', prefix:'C', tag:() => tagOf('flowers'), plusFreeOver:0, itemNote:false, stageMs:20000, toLabel:'Send to', placeLabel:'Pay and send',
+SVC.flowers = {name:'Flowers', home:'flowers', prefix:'C', tag:() => tagOf('flowers'), plusFreeOver:0, itemNote:false, stageMs:20000, recipient:true, placeLabel:'Pay and send',
   stages:[['Order received', 'The florist has your order'], ['Being arranged', 'Your bouquet is being made'], ['On the way', 'With the courier'], ['Delivered', 'Delivered to the recipient']],
-  doneText:o => `Delivered to ${esc(o.extra.to || 'the recipient')}. We sent you the photo the courier took.`,
-  slots:st => [0, 1, 2].flatMap(d => [[10, 14], [14, 18], [18, 21]].map(([a, b]) => [d + '-' + a, `${a}:00–${b}:00`, dayLabel(d), (!d && a + 1 <= +hm(NOW()).slice(0, 2)) || (!d && +hm(NOW()).slice(0, 2) >= 17)])),
+  doneText:o => `Delivered to ${esc(o.extra.to || 'the recipient')}.`,
+  real:{who:'The florist', placed:'Waiting for the florist to accept', working:'Your bouquet is being made', packed:'Your bouquet is ready', to:o => ' to ' + esc(o.extra.to || 'the recipient')},
+  slots:st => [0, 1, 2].flatMap(d => ORDERS.HOURS.flowers.map(([a, b]) => [d + '-' + a, `${a}:00–${b}:00`, dayLabel(d), (!d && a + 1 <= +hm(NOW()).slice(0, 2)) || (!d && +hm(NOW()).slice(0, 2) >= 17)])),
   checkoutExtras:st => { const e = CO.extra; e.anon = e.anon || false;
     return `<div class="sh"><h2>Recipient</h2></div><div class="field"><label for="fTo">Name</label><input id="fTo" class="inp" autocomplete="off" value="${esc(e.to || '')}"><p class="err" id="fToErr" hidden></p></div>
     <div class="field"><label for="fPh">Phone</label><span class="hint">Only for the courier, if nobody answers the door.</span><input id="fPh" class="inp" type="tel" inputmode="tel" autocomplete="off" value="${esc(e.ph || '')}" placeholder="05xx xxx xx xx"><p class="err" id="fPhErr" hidden></p></div>
     <div class="field"><label for="fAd">Their address</label><input id="fAd" class="inp" autocomplete="off" value="${esc(e.ad || '')}" placeholder="Street, number, flat, district"><p class="err" id="fAdErr" hidden></p></div>
     <div class="sh"><h2>Card message</h2></div><div class="field"><label for="fMsg" class="vh">Card message</label><textarea id="fMsg" class="giftmsg" maxlength="200" aria-describedby="fMsgC">${esc(e.msg || '')}</textarea><span class="hint" id="fMsgC" style="margin-top:6px">${(e.msg || '').length} of 200 characters · printed on a card</span></div>
     ${sw('anon', 'Send anonymously', 'Your name is not on the card or the delivery note', e.anon).replace('data-sw="anon"', 'data-fanon')}
-    <p class="body">Same-day delivery for orders before 17:00. You can change the address until the courier leaves.</p>`; },
+    <p class="body">Same-day delivery for orders before 17:00. You can change the address until the courier picks the flowers up.</p>`; },
   afterCheckout:st => { [['fTo', 'to'], ['fPh', 'ph'], ['fAd', 'ad'], ['fMsg', 'msg']].forEach(([id, k]) => $(id).addEventListener('input', e => { CO.extra[k] = e.target.value; if (id === 'fMsg') $('fMsgC').textContent = e.target.value.length + ' of 200 characters · printed on a card'; })); },
   validate:st => { const e = CO.extra; let bad = 0; const chk = (id, ok, m) => { showErr(id, ok ? '' : m); if (!ok && !bad) { bad = 1; $(id).focus(); } };
     chk('fTo', (e.to || '').trim().length >= 2, 'Enter the recipient’s name.'); chk('fPh', /^0?5\d{2}\s?\d{3}\s?\d{2}\s?\d{2}$/.test((e.ph || '').trim()), 'Enter a mobile number like 0532 123 45 67.'); chk('fAd', (e.ad || '').trim().length >= 8, 'Enter the full address.');
     return bad; },
-  trackExtras:(o, st) => `<div class="card" style="margin-bottom:12px"><small>To ${esc(o.extra.to || '')}${o.extra.anon ? ' · anonymous' : ''}</small><b>${esc(o.extra.ad || '')}</b><small class="d">“${esc(o.extra.msg || 'No message')}”</small>${st < 2 ? '<button type="button" class="btn secondary" data-msg="Address change sent to the florist" style="margin-top:8px">Change address</button>' : ''}</div>`
+  trackExtras:(o, st) => onTheWay(o, st) + `<div class="card" style="margin-bottom:12px"><small>To ${esc(o.extra.to || '')}${o.extra.anon ? ' · anonymous' : ''}</small><b>${esc(o.srv?.address || o.extra.ad || '')}</b><small class="d">“${esc(o.extra.msg || 'No message')}”</small>${o.srv && ['placed', 'accepted', 'ready'].includes(o.srv.status) ? `<button type="button" class="btn secondary" data-faddr="${o.id}" aria-haspopup="dialog" style="margin-top:8px">Change address</button>` : ''}</div>`
 };
+on('faddr', id => { const o = S.orders.find(x => x.id === id);
+  openSheet(`<h2 id="sheetT">Change address</h2><p class="body">Possible until the courier has picked the flowers up. The delivery time stays the same.</p><div class="field" style="margin-top:12px"><label for="address">Their address</label><input id="address" class="inp" autocomplete="off" maxlength="300" aria-describedby="addressErr" value="${esc(o.srv.address || o.extra.ad || '')}"><p class="err" id="addressErr" hidden></p></div>
+  <button type="button" class="btn primary full" id="faGo">Save address</button>`);
+  $('faGo').addEventListener('click', async () => { const v = $('address').value.trim(), b = $('faGo'); if (v.length < 8) { showErr('address', 'Enter the full address.'); return $('address').focus(); }
+    b.disabled = true; const r = await API.cmd('/api/services/orders/' + id + '/address', {address:v}, showErr); b.disabled = false;
+    if (!r?.status) { if ($('addressErr')?.hidden !== false) { closeSheet(); askReal(id); } return; } // too late: the toast says why, the page catches up
+    realGen++; o.srv = realOf(r); o.extra.ad = o.srv.address; save(); closeSheet(); say('Address changed'); rerender(); }); });
 SVC.flowers.timing = true;
 addStore({id:'c-flora', svc:'flowers', n:'Atelier Flora', mono:'AF', cuisine:'Florist', area:'Moda', addr:'Moda florist', rating:4.8, reviews:3120, eta:[120, 240], fee:0, min:0, items:[
   {id:'c1', sec:'Bouquets', n:'Seasonal tulip bouquet', d:'15 tulips, mixed colours', price:890, occ:['birthday', 'thanks', 'love'], opts:[{n:'Size', req:1, def:'Standard', c:[['Standard', 0], ['Large, 25 stems', 450]]}, {n:'Add a gift', max:3, c:[['Chocolate box', 290], ['Glass vase', 220], ['Balloon', 120]]}], pop:1},

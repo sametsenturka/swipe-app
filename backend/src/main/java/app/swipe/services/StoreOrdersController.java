@@ -11,18 +11,20 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** The seller's and the courier's side of a food order. */
+/** The seller's and the courier's side of an order: food, express, water and flowers. */
 @RestController
-public class FoodOrdersController {
-  private final FoodOrders orders;
+public class StoreOrdersController {
+  private final StoreOrders orders;
   private final Roles roles;
 
-  public FoodOrdersController(FoodOrders orders, Roles roles) {
+  public StoreOrdersController(StoreOrders orders, Roles roles) {
     this.orders = orders;
     this.roles = roles;
   }
 
-  public record Reject(String reason) {}
+  public record Reason(String reason) {}
+
+  public record Item(String line) {}
 
   @GetMapping("/api/seller/orders")
   public List<Map<String, Object>> sellerOrders(@RequestParam(required = false) String status) { return orders.forSeller(seller(), status); }
@@ -31,13 +33,16 @@ public class FoodOrdersController {
   public Map<String, Object> accept(@PathVariable UUID ref) { return orders.accept(seller(), ref); }
 
   @PostMapping("/api/seller/orders/{ref}/reject")
-  public Map<String, Object> reject(@PathVariable UUID ref, @RequestBody Reject r) { return orders.reject(seller(), ref, r.reason()); }
+  public Map<String, Object> reject(@PathVariable UUID ref, @RequestBody Reason r) { return orders.reject(seller(), ref, r.reason()); }
 
   @PostMapping("/api/seller/orders/{ref}/ready")
   public Map<String, Object> ready(@PathVariable UUID ref) { return orders.ready(seller(), ref); }
 
   @PostMapping("/api/seller/orders/{ref}/hand-over")
   public Map<String, Object> handOver(@PathVariable UUID ref) { return orders.handOver(seller(), ref); }
+
+  @PostMapping("/api/seller/orders/{ref}/out-of-stock")
+  public Map<String, Object> outOfStock(@PathVariable UUID ref, @RequestBody Item i) { return orders.outOfStock(seller(), ref, i.line()); }
 
   @GetMapping("/api/courier/orders/available")
   public List<Map<String, Object>> available() {
@@ -59,6 +64,9 @@ public class FoodOrdersController {
 
   @PostMapping("/api/courier/orders/{ref}/deliver")
   public Map<String, Object> deliver(@PathVariable UUID ref) { return orders.deliver(courier(), ref); }
+
+  @PostMapping("/api/courier/orders/{ref}/undelivered")
+  public Map<String, Object> undelivered(@PathVariable UUID ref, @RequestBody Reason r) { return orders.undelivered(courier(), ref, r.reason()); }
 
   private UUID seller() { return roles.require(Roles.SELLER); }
 

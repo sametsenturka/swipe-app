@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 OUT=../backend/src/main/resources/static
 ATTACH='API.attach(() => S, () => rerender());'
 mkdir -p $OUT/js $OUT/services $OUT/finance $OUT/invest $OUT/crypto $OUT/account
-cp web/js/api.js $OUT/js/api.js
+cp web/js/api.js web/js/orders.js $OUT/js/
 mkdir -p $OUT/img && cp -r web/img/. $OUT/img/
 
 page() { # page <shell.html> <title> <state key> <out dir> [icon name, folder of the script when not its own]
@@ -19,6 +19,7 @@ s = read(shell)
 s = re.sub(r'<title>[^<]*</title>', '<title>' + title + '</title>', s)
 s = s.replace('<script>\n/*__JS__*/</script>', '<script src="/js/api.js"></script>\n<script>API.init(' + repr(app) + ')</script>\n<script src="/' + js + '/app.js"></script>')
 assert 'API.init' in s, shell
+if app == 'svc': s = s.replace('<script src="/js/api.js"></script>', '<script src="/js/api.js"></script>\n<script src="/js/orders.js"></script>')
 if icon: # the app's look, its icon and the launch screen
     s = s.replace('<html lang="en">', '<html lang="en" data-app="' + icon + '">')
     s = s.replace('</title>', '</title>\n<link rel="icon" href="/img/apps/' + icon + '.svg" type="image/svg+xml">\n<link rel="apple-touch-icon" href="/img/apps/' + icon + '.png">\n<meta name="apple-mobile-web-app-title" content="' + title + '">')
@@ -31,7 +32,7 @@ PY
 }
 
 # services: modules in order, one block scope
-( echo '{'; cat services-src/{core,food,express,market,water,flowers,ride,account,boot}.js; echo "$ATTACH"; echo '}' ) > $OUT/services/app.js
+( echo '{'; cat services-src/{core,orders,food,express,market,water,flowers,ride,account,boot}.js; echo "$ATTACH"; echo '}' ) > $OUT/services/app.js
 page services-src/shell.html 'swipe services' svc /services/ services
 
 # finance: kit (helpers, UI, router from services core.js) + bank.js, as in finance-src/build.sh
@@ -62,7 +63,7 @@ name, out = sys.argv[1:]
 read = lambda p: open(p, encoding='utf-8').read()
 s = re.sub(r'<title>[^<]*</title>', '<title>swipe ' + name + '</title>', read('services-src/shell.html'))
 s = s.replace('</style>', read('panel-src/panel.css') + '</style>', 1)
-s = s.replace('<script>\n/*__JS__*/</script>', '<script src="/' + name + '/app.js"></script>')
+s = s.replace('<script>\n/*__JS__*/</script>', '<script src="/js/orders.js"></script>\n<script src="/' + name + '/app.js"></script>')
 assert '/app.js' in s and 'panels ─' in s
 open(out, 'w', encoding='utf-8', newline='\n').write(s)
 PY
@@ -72,5 +73,5 @@ done
 cp swipe-home.html $OUT/index.html
 
 for f in services finance invest account seller courier; do node --check $OUT/$f/app.js; done
-node --check $OUT/js/api.js
+node --check $OUT/js/api.js && node --check $OUT/js/orders.js
 echo "built into $OUT"

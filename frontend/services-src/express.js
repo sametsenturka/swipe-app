@@ -1,12 +1,12 @@
 /* swipe express — benchmarks: Getir, Getir Büyük, Instacart, Gopuff */
 SVC.express = {name:'Express', home:'store/x-swipe', prefix:'X', tag:() => tagOf('express'), plusFreeOver:250, smallOrder:30, bag:4, replacements:true, minBar:true, tips:[0, 15, 30, 45], itemNote:false, stageMs:12000,
+  real:{who:'The store', placed:'Waiting for the store to accept', working:'We are picking your items', packed:'Packed'},
   stages:[['Order received', 'We are picking your items'], ['Packed', 'Checked and bagged'], ['On the way', 'Your courier is on the way'], ['Delivered', 'At your door']],
-  doneText:o => 'Delivered at ' + hm(o.at + 3 * 12000) + '.' + (o.extra.repl ? ' One item was replaced; see below.' : ''),
+  doneText:o => 'Delivered at ' + hm(o.at + 3 * 12000) + '.',
   badTags:['Missing item', 'Damaged', 'Short expiry date', 'Wrong replacement', 'Late'],
-  checkoutExtras:st => { const age = (S.carts[st.id] || []).some(l => ITEMS[l.item].age); return `<div class="sh"><h2>If something is out of stock</h2></div><div role="radiogroup" aria-label="Replacements">${Object.entries(REPL).map(([k, l]) => radio('repl', k, S.repl, l, {best:'We pick the closest product and price', pick:'We message you before replacing', refund:'We leave it out and refund it'}[k])).join('')}</div><p class="body">You can set this per item in the basket.</p>${age ? '<p class="risk strong">Your basket has items for 18 and over. Have your ID ready; the courier checks it at the door.</p>' : ''}`; },
+  checkoutExtras:st => { const age = (S.carts[st.id] || []).some(l => ITEMS[l.item].age); return `<div class="sh"><h2>If something is out of stock</h2></div><div role="radiogroup" aria-label="Replacements">${Object.entries(REPL).map(([k, l]) => radio('repl', k, replOf(S.repl), l, REPL_D[k])).join('')}</div><p class="body">This is for every item. You can also choose per item in the basket.</p>${age ? '<p class="risk strong">Your basket has items for 18 and over. Have your ID ready; the courier checks it at the door.</p>' : ''}`; },
   cartExtras:st => `<div class="sh"><h2>Bags</h2></div><p class="body">Paper bags, ₺4 per order. Leave a note if you want no bags and we pack in a box.</p>`,
-  trackExtras:(o, st) => (st >= 1 && o.extra.repl === undefined ? (o.extra.repl = (o.lines || []).some(l => ITEMS[l.item].sub) ? 1 : 0, save(), '') : '') + (o.extra.repl ? `<div class="card" style="margin-bottom:12px"><small>Replaced</small><b>${esc(ITEMS[(o.lines.find(l => ITEMS[l.item].sub) || {}).item]?.sub || '')}</b><small class="d">The item you chose was out of stock, so we used your “${REPL[S.repl]}” setting. Not happy? Report it and get a refund.</small></div>` : '') + (st >= 2 && !orderDone(o) ? courierCard('Selin', 'Electric bike', 4.95) : ''),
-  afterTrack:o => { $('chatC')?.addEventListener('click', () => courierChat('Selin', ['I have your order, 5 minutes away.', 'Please ring the bell', 'Leave it at the door', 'I am coming down'])); }
+  trackExtras:(o, st) => onTheWay(o, st)
 };
 const P = (id, sec, n, price, unit, extra={}) => ({id, sec, n, price, unit, th:extra.th, ...extra, d:extra.d || unit});
 addStore({id:'x-swipe', svc:'express', n:'swipe express', mono:'sx', cuisine:'Groceries in minutes', area:'Moda store', addr:'Moda store, Kadıköy', rating:4.8, reviews:18420, eta:[10, 15], fee:19, min:150, hours:'Open 24 hours', items:[
@@ -40,7 +40,7 @@ const pcard = it => `<div class="pc"><button type="button" class="open" data-ite
 on('xa', v => { XA = v; rerender(); });
 
 /* per-item replacement choice in the basket */
-SVC.express.cartExtras = st => `<div class="sh"><h2>Replacements</h2></div><div role="radiogroup" aria-label="If something is out of stock">${Object.entries(REPL).map(([k, l]) => radio('repl', k, S.repl, l)).join('')}</div><div class="sh"><h2>Bags</h2></div><p class="body">Paper bags, ₺4 per order.</p>`;
+SVC.express.cartExtras = st => `<div class="sh"><h2>Replacements</h2></div><div role="radiogroup" aria-label="If something is out of stock">${Object.entries(REPL).map(([k, l]) => radio('repl', k, replOf(S.repl), l)).join('')}</div><div class="sh"><h2>Bags</h2></div><p class="body">Paper bags, ₺4 per order.</p>`;
 
 /* photo of a paper list -> basket (Getir "Alışveriş Listem"), labelled as generated */
 let XL = null;
