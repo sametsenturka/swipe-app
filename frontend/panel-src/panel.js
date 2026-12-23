@@ -28,7 +28,7 @@ const clock = () => document.querySelectorAll('[data-since]').forEach(e => { con
 let C, AUTH = null, DATA = null, OFF = '', NOTICE = '', EMAIL = '';
 const readAuth = () => { try { const a = JSON.parse(localStorage.getItem(C.key) || 'null'); return a && a.token ? a : null; } catch (e) { return null; } };
 const forget = notice => { stop(); const mine = readAuth(); if (AUTH && mine && mine.token === AUTH.token) localStorage.removeItem(C.key);
-  AUTH = null; DATA = null; OFF = ''; NOTICE = notice || ''; Object.keys(DRAFT).forEach(k => delete DRAFT[k]); C.reset && C.reset(); closeSheet(); paint(true); };
+  AUTH = null; DATA = null; OFF = ''; NOTICE = notice || ''; Object.keys(DRAFT).forEach(k => delete DRAFT[k]); OLDER.list = []; OLDER.end = false; C.reset && C.reset(); closeSheet(); paint(true); };
 const wrongRole = () => `This account is not ${C.a || 'a'} ${C.role} account. Sign in with the email that has ${C.role} access.`;
 /** The role was there when this person signed in and is gone now. */
 const roleGone = () => `This account is not ${C.a || 'a'} ${C.role} account any more, so this panel was closed.${C.gone ?? ' You can apply again in your swipe account.'}`;
@@ -110,7 +110,19 @@ const WHY = Object.entries(ORDERS.WHY);
 const btn = (o, step, label, cls, dialog, line) => `<button type="button" class="btn ${cls}" data-ref="${esc(o.ref)}" data-step="${step}"${line == null ? '' : ` data-line="${esc(line)}"`}${dialog ? ' aria-haspopup="dialog"' : ''}${BUSY.has(o.ref) ? ' aria-disabled="true"' : ''}>${label}</button>`;
 const kv = rows => `<dl class="kv">${rows.filter(Boolean).map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl>`;
 const tabNow = () => { const h = location.hash.slice(1); return C.tabs.some(t => t[0] === h) ? h : C.tabs[0][0]; };
-const section = (k, list) => { const t = C.tabs.find(x => x[0] === k); return `<section class="col" data-col="${k}" aria-label="${t[1]}">${C.head ? C.head(k) : ''}${list.length ? list.map(o => C.card(o, k)).join('') : `<p class="empty">${t[3]}</p>`}</section>`; };
+const section = (k, list) => { const t = C.tabs.find(x => x[0] === k); return `<section class="col" data-col="${k}" aria-label="${t[1]}">${C.head ? C.head(k) : ''}${list.length ? list.map(o => C.card(o, k)).join('') : `<p class="empty">${t[3]}</p>`}${k === 'history' && OLDER.path ? olderBtn(list) : ''}</section>`; };
+
+/* ── [E2] past orders: the first page comes with every answer, older pages when asked ── */
+const OLDER = {path:'', list:[], end:false, busy:false};
+const pastPage = path => { OLDER.path = path; return (token, ctrl) => req('GET', path + '?limit=50', {token, ctrl}); };
+/** The first page and the older ones, each order once. */
+const past = (first, ended) => { const seen = new Set(), out = []; for (const o of [...ended, ...first, ...OLDER.list]) if (!seen.has(o.ref)) { seen.add(o.ref); out.push(o); } return out.sort((a, b) => Date.parse(b.placedAt) - Date.parse(a.placedAt)); };
+const olderBtn = list => OLDER.end || list.length < 50 ? '' : `<button type="button" class="btn secondary full" id="older"${OLDER.busy ? ' aria-disabled="true"' : ''}>${OLDER.busy ? 'Loading' : 'Show older'}</button>`;
+document.addEventListener('click', async e => { if (e.target.id !== 'older' || OLDER.busy || !AUTH) return; const all = C.sort(DATA).history, last = all[all.length - 1];
+  OLDER.busy = true; paint(true);
+  try { const r = await req('GET', `${OLDER.path}?limit=50&before=${encodeURIComponent(last.placedAt)}`, {token:AUTH.token}); OLDER.list.push(...r); OLDER.end = r.length < 50; }
+  catch (er) { if (!ended(er)) say(er.message); }
+  OLDER.busy = false; paint(true); });
 const SAMPLE = '<p class="note">Design sample: stores, prices and people are example values.</p>';
 const signInPage = () => `<div class="login"><span class="logo">swipe<i aria-hidden="true"></i></span><h1 id="h1" class="big" tabindex="-1">${C.name}</h1><p class="body">${C.intro}</p>
   ${NOTICE ? `<p class="risk strong" role="alert" id="notice">${esc(NOTICE)}</p>` : ''}

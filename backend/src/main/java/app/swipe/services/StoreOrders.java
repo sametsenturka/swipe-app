@@ -363,7 +363,7 @@ public class StoreOrders {
               union all select 'market', id, name, paused, owner_id from market_sellers) x
         where x.owner_id = ? order by x.name""").param(seller).query((rs, i) -> {
       Map<String, Object> m = new LinkedHashMap<>();
-      m.put("kind", rs.getString(1)); m.put("id", rs.getString(2)); m.put("name", rs.getString(3)); m.put("paused", rs.getBoolean(4));
+      m.put("kind", rs.getString(1)); m.put("id", rs.getString(2)); m.put("ref", rs.getString(2)); m.put("name", rs.getString(3)); m.put("paused", rs.getBoolean(4));
       m.put("rating", rs.getBigDecimal(5)); m.put("ratings", rs.getLong(6));
       return m;
     }).list();

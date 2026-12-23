@@ -53,21 +53,31 @@ Each app keeps one JSON document per user (`app_state`): addresses, baskets, wat
 
 ## Order flow of food, express, water, flowers and market
 
-`placed` → `accepted` → `ready` → `picked_up` → `delivered`. The store can end it with `rejected` (from `placed` or `accepted`), the customer with `cancelled` (from `placed`). The courier can end it with `undelivered` (from `picked_up`). A pickup order (food only) goes from `ready` straight to `delivered`. Rides only have `placed` and `cancelled`, timed in the page; a database constraint keeps it so. The code is one flow for all five: `StoreOrders` moves orders on, `ServiceOrders` places, cancels and refunds.
+`placed` → `accepted` → `ready` → `picked_up` → `delivered`. The store can end it with `rejected` (from `placed` or `accepted`), the customer with `cancelled` (from `placed`), and the system with `cancelled` when no store answered in time (T1, the event's actor is `system`). The courier can end it with `undelivered` (from `picked_up`). A pickup order (food only) goes from `ready` straight to `delivered`. Rides only have `placed` and `cancelled`, timed in the page; a database constraint keeps it so. The code is one flow for all five: `StoreOrders` moves orders on, `ServiceOrders` places, cancels and refunds.
 
 | Who | Endpoint | Does |
 | --- | --- | --- |
-| Seller | `GET /api/seller/orders?status=` | Orders of the stores and market sellers they own, open ones first, at most 200 |
-| Seller | `POST /api/seller/orders/{ref}/accept`, `/ready` | Next step |
+| Seller | `GET /api/seller/orders?open=1` | All open orders (`placed`, `accepted`, `ready`) of the stores and market sellers they own |
+| Seller | `GET /api/seller/orders?limit=&before=` | Past orders, newest first, a page of 1–100 (50) placed before `before`. Without these parameters: open ones first, at most 200, as before |
+| Seller | `POST /api/seller/orders/{ref}/accept` `{prepMinutes}` | 5–60, required. Sets `accepted_at`; `late` and the customer's `eta` come from it |
+| Seller | `POST /api/seller/orders/{ref}/ready` | Next step |
+| Seller | `GET /api/seller/stores`, `POST /api/seller/stores/{id}/pause`, `/resume` | Their stores and market sellers, paused or not, with the average stars |
 | Seller | `POST /api/seller/orders/{ref}/reject` `{reason}` | Refunds a balance payment in the same transaction; a SWIPE50 code can be used again |
 | Seller | `POST /api/seller/orders/{ref}/out-of-stock` `{line}` | Only while `accepted`. Takes one line out and pays it back once, less its share of the discount; at the door that much less is collected. The last item can not go (409 `last_item`): reject instead |
 | Seller | `POST /api/seller/orders/{ref}/hand-over` | Pickup orders: given to the customer |
-| Courier | `GET /api/courier/orders/available` | Ready packages nobody took: store and package only, nothing about the customer |
-| Courier | `GET /api/courier/orders` | Their own packages, with the customer's name and address until delivered; open ones first, at most 200 |
-| Courier | `POST /api/courier/orders/{ref}/claim`, `/release` | Take a package (409 when another courier has it), or give it back before collecting it |
-| Courier | `POST /api/courier/orders/{ref}/pick-up`, `/deliver` | Next step |
+| Courier | `GET`, `POST /api/courier/shift` `{on}` | On or off shift. Off with a package is 409 `open_packages` |
+| Courier | `GET /api/courier/orders/available` | On shift only: packages being prepared or ready that nobody took; store and package only, nothing about the customer |
+| Courier | `GET /api/courier/orders?open=1`, `?limit=&before=` | Their own packages, with the customer's name, note and address while open; paged like the seller's |
+| Courier | `POST /api/courier/orders/{ref}/claim`, `/release` | Take a package while it is prepared or ready (409 `already_taken`, `off_shift`, `too_many` above 2), or give it back before collecting it |
+| Courier | `POST /api/courier/orders/{ref}/pick-up` | Only once it is `ready` |
+| Courier | `POST /api/courier/orders/{ref}/deliver` `{code, idChecked}` | The customer's code unless it is left at the door (422 `wrong_code`, after 5 409 `code_locked`); `idChecked` when something is for 18 and over. Keeps `cash_collected` for a door payment |
 | Courier | `POST /api/courier/orders/{ref}/undelivered` `{reason}` | `nobody_home`, `no_id` or `wrong_address`. Pays back what is left of a balance payment, nothing is collected at the door. A SWIPE50 code stays used and help stays closed |
 | Customer | `POST /api/services/orders/{id}/address` `{address}` | Flowers only, until the courier has picked them up |
+| Customer | `POST /api/services/orders/{id}/rating` `{store, courier, comment}` | Once, after delivery |
+| Customer | `GET /api/catalog/closed` | Stores and market sellers that take no orders now (paused, or nobody runs them) |
+| Admin | `GET /api/admin/stuck` | Orders waiting too long: no answer, late, or no courier |
+
+The rules these keep, with their ids, are in [ORDER-STANDARDS.md](ORDER-STANDARDS.md). Placing an order also takes `extra.dnote` (a note for the courier), `extra.door` (leave at the door) and, for food, `extra.cutlery`; a delivery not left at the door gets a 4-digit `delivery_code`, which only the customer's answers carry while it is open (`code`), together with `eta`, `late`, `leaveAtDoor` and `rated`. A store nobody runs, or one that is paused, refuses orders with 409 `store_unavailable`. Every minute `OrderDeadlines` cancels what no store answered in time (`swipe.orders.answer-within`, 8 minutes; off in tests).
 
 `ref` is a uuid, because the order number is only unique per customer. The role is read from `users.role` on every request: the wrong role gets 403, someone else's order 404, the wrong status 409. Registering always makes a `customer`; an admin gives the seller and courier roles and the owners of stores and market sellers (see Admin panel). `claim` reads the role once more and holds it until it is done, so a role taken back at that moment leaves no package behind. Every change locks the order row and adds a row to `order_events`.
 
@@ -95,7 +105,7 @@ Placing an order, for every service but rides, first locks the customer's row wi
 
 V7 marks food orders from before this flow as `delivered`, except those planned for a later time and placed in the last 2 days: they stay `placed`. V8 does the same for express, water and flowers (flowers: 3 days), and fills recipient, address and card message of the flower orders still open from `extra`. An open express or water order from before has no address; the panel says so. V9 marks every `placed` market order as `delivered`, as market has no delivery times. Those keep no seller, because one could hold items of several, and are in no seller's list.
 
-To try it locally, start with `SPRING_PROFILES_ACTIVE=dev`: `DevPeople` makes `seller@example.com` (Burger Yard, Ocakbaşı Kadıköy, swipe express, the water dealers, Atelier Flora, and in the market Northwind Audio and Kadıköy Textile), `seller2@example.com` (Evim Home, Peak Sports, Kitapçı), `courier1@example.com`, `courier2@example.com` and `admin@example.com`; the password is in that class. On every start, stores and market sellers of that list without an owner go to that person, also when the account was there before. It does nothing unless the database is on this machine.
+To try it locally, start with `SPRING_PROFILES_ACTIVE=dev`: `DevPeople` makes `seller@example.com` (every store without an owner, and in the market Northwind Audio and Kadıköy Textile), `seller2@example.com` (Evim Home, Peak Sports, Kitapçı), `courier1@example.com`, `courier2@example.com` and `admin@example.com`; the password is in that class. On every start, stores and market sellers of that list without an owner go to that person, also when the account was there before. It does nothing unless the database is on this machine.
 
 The customer reads it from `GET /api/services/orders` (all) and `GET /api/services/orders/{id}` (one), which for these five also give `reason` (why it was rejected, or the code of why it was not delivered), `courier` (first name only), `deliveredAt`, `refunded`, `out` (items taken out, with the money), `empties`, for flowers `address` and for market `group` and `seller`. The web app keeps that answer with the order as `srv`, and Activity, the tracking page and both home pages show it (`orders.js` in `services-src`, `swipe-home.html`; what they and the panels must say the same is in `web/js/orders.js`). It asks every 4 seconds on the tracking page and every 15 on the others while such an order is open: one request at a time, not while hidden, and it saves and repaints only when something changed. Orders the server does not know (`?demo=full`) and rides are still timed in the page. Each market package is an order of its own there too; its page lists the others of the basket and follows them as well. `reason` and `courier` are written by other people, so they always go through `esc()`. The first time either page hears of a rejected or undelivered order it adds one note to the inbox (id `rej-<order>` or `und-<order>`, so it can not repeat; for market it names the seller and says what happens to the other packages) and the home cards show it for two minutes.
 

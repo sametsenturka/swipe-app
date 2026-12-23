@@ -5,22 +5,26 @@
    The words of each service are in SVC[..].real; what the swipe home and the panels share is in /js/orders.js.
    reason, courier and address are written by people: always through esc(). */
 const realOf = j => ({status:j.status, reason:j.reason ?? null, courier:j.courier ?? null, deliveredAt:j.deliveredAt ? new Date(j.deliveredAt).getTime() : null, refunded:+j.refunded || 0,
-  out:(j.out || []).map(x => ({k:x.k, amount:+x.amount})), empties:+j.empties || 0, address:j.address ?? null});
+  out:(j.out || []).map(x => ({k:x.k, amount:+x.amount})), empties:+j.empties || 0, address:j.address ?? null,
+  code:j.code ?? null, eta:j.eta ? new Date(j.eta).getTime() : null, late:!!j.late, leaveAtDoor:!!j.leaveAtDoor, rated:!!j.rated});
 const realStages = o => o.mode === 'pickup' ? [['Order sent'], ['Preparing'], ['Ready to collect'], ['Picked up']] : SVC[o.svc].stages;
 const realSlot = o => ORDERS.when(o.svc, o.at, o.sched, NOW()) ?? esc(o.sched);
 const realHead = o => { const s = o.srv.status; return s === 'cancelled' ? 'Cancelled' : ORDERS.failed(s) ? ORDERS.failedHead(s) : o.sched && s === 'placed' ? 'Scheduled' : o.sched && s === 'accepted' ? 'Accepted for ' + realSlot(o) : realStages(o)[orderStage(o)][0]; };
 /* minutes left by the store's own estimate; 0 when it is planned for later or the estimate has passed. Market takes days, so it shows none. */
-const realMin = o => o.sched || o.svc === 'market' || orderDone(o) || o.srv.status === 'ready' && o.mode === 'pickup' ? 0 : Math.max(0, Math.ceil(o.etaMin - (NOW() - o.at) / 60000));
+const realMin = o => o.sched || o.svc === 'market' || orderDone(o) || o.srv.status === 'ready' && o.mode === 'pickup' ? 0
+  : o.srv.eta ? Math.max(1, Math.ceil((o.srv.eta - NOW()) / 60000)) : Math.max(0, Math.ceil(o.etaMin - (NOW() - o.at) / 60000));
 const backTo = (o, v) => o.pay === 'balance' ? tl(v) + ' is back in your SwipeFinance balance.' : tl(v) + ' goes back to your card in 3–5 working days.';
 const realRefund = o => o.pay === 'door' ? 'You were not charged.' : backTo(o, o.total - (o.srv.refunded || 0));
 const realSub = o => { const s = o.srv, c = SVC[o.svc].real, who = s.courier && esc(s.courier), slot = o.sched ? 'For ' + realSlot(o) + '. ' : '';
   if (s.status === 'rejected') return `${s.reason ? `${c.who} said: “${esc(s.reason)}”. ` : c.who + ' could not take your order. '}${realRefund(o)}`;
   if (s.status === 'undelivered') return `The courier could not deliver your order. ${ORDERS.WHY[s.reason] ? ORDERS.WHY[s.reason] + '. ' : ''}${realRefund(o)}`;
-  if (s.status === 'cancelled') return realRefund(o);
+  if (s.status === 'cancelled') return (s.reason ? esc(s.reason) + ' ' : '') + realRefund(o);
   if (s.status === 'delivered') return (o.mode === 'pickup' ? 'Picked up' : 'Delivered' + (c.to ? c.to(o) : '')) + (s.deliveredAt ? ' at ' + hm(s.deliveredAt) : '') + '.' + (c.end || '');
   const t = s.status === 'placed' ? c.placed : s.status === 'accepted' ? (o.sched ? c.who + ' has accepted your order' : c.working) :
     s.status === 'picked_up' ? (who ? who + ' has your order' : 'Your courier picked it up') : o.mode === 'pickup' ? 'Your order is waiting for you at the restaurant' : who ? c.packed + '. ' + who + ' is coming to collect it' : c.packed + ' and waiting for a courier';
-  return (s.status === 'accepted' ? '' : slot) + t + (realMin(o) ? ` · about ${realMin(o)} min` : o.sched ? '.' : ''); };
+  return (s.status === 'accepted' ? '' : slot) + t + (s.late ? ` · running late, now about ${hm(s.eta)}` : s.eta && !o.sched ? ` · arrives about ${hm(s.eta)}` : realMin(o) ? ` · about ${realMin(o)} min` : o.sched ? '.' : ''); };
+/* [D1] the code the courier asks for at the door, while the order is on its way */
+const codeCard = o => !o.srv || !o.srv.code || orderDone(o) ? '' : `<div class="card" id="codeCard" style="margin-bottom:12px"><small>Delivery code</small><b style="font-size:28px;letter-spacing:6px">${esc(o.srv.code)}</b><small class="d">Tell it to the courier when they hand over your order. Nobody from swipe asks for it by phone.</small></div>`;
 /* the courier's card, in the step before the last one */
 const onTheWay = (o, st) => { if (orderDone(o) || st !== realStages(o).length - 2) return ''; const n = esc(o.srv?.courier || '');
   return `<div class="card" style="margin-bottom:12px"><div class="driver"><span class="av" aria-hidden="true">${n ? esc([...o.srv.courier][0]) : ico(I.user)}</span><div style="flex:1"><b style="margin:0">${n || 'Your courier'}</b><small class="d">On the way</small></div></div></div>`; };
@@ -57,12 +61,22 @@ const openReal = () => S.orders.some(o => o.srv && !orderDone(o));
    show it for two minutes from then. */
 const tellFailed = (o, status) => { o.rejAt = NOW(); const n = ORDERS.failedNote(o, status, restOf(o)); if (!S.inbox.some(x => x.id === n.id)) S.inbox.unshift(n); };
 const justFailed = () => S.orders.find(o => ORDERS.failed(o.srv?.status) && NOW() - (o.rejAt || 0) < 120000);
+/* [C4] one note per order and step, so another tab, a reload or the other page can not repeat it */
+const STEP_NOTES = {accepted:['acc-', o => `${SVC[o.svc].name}: ${o.title} accepted your order`, s => s.eta ? `Arrives about ${hm(s.eta)}` : 'It is being prepared'],
+  picked_up:['way-', o => `${SVC[o.svc].name}: your order is on the way`, s => (s.courier ? esc(s.courier) + ' is bringing it' : 'Your courier is bringing it') + (s.code && !s.leaveAtDoor ? `. Your code is ${s.code}` : '')],
+  delivered:['del-', o => `${SVC[o.svc].name}: delivered`, () => 'Enjoy. You can rate your order'],
+  cancelled:['exp-', o => `${SVC[o.svc].name}: order cancelled`, s => (s.reason ? s.reason + ' ' : '') + 'Your money is on its way back']};
+const tellStep = (o, was, n) => { const add = x => { if (!S.inbox.some(y => y.id === x.id)) S.inbox.unshift(x); };
+  const k = STEP_NOTES[n.status]; if (k && was.status !== n.status && (n.status !== 'cancelled' || n.reason)) add({id:k[0] + o.id, t:k[1](o), d:k[2](n), go:'track/' + o.id, read:false});
+  if (n.late && !was.late) add({id:'late-' + o.id, t:`${SVC[o.svc].name}: running late`, d:n.eta ? `${o.title} needs more time. New time about ${hm(n.eta)}` : `${o.title} needs more time`, go:'track/' + o.id, read:false}); };
 const takeReal = rows => { const ids = [], failed = []; let money = false;
   for (const j of rows) { const o = ORDERS.has(j.svc) && S.orders.find(x => x.id === j.id); if (!o) continue;
     const n = realOf(j), was = o.srv && realOf(o.srv);
     if (was && JSON.stringify(was) === JSON.stringify(n)) continue;
     o.srv = n; o.status = n.status === 'cancelled' ? 'cancelled' : 'placed'; ids.push(o.id);
     if (ORDERS.failed(n.status) && was?.status !== n.status) failed.push(o);
+    if (was) tellStep(o, was, n);
+    if (n.rated && !o.rated) o.rated = true;
     if (was && (was.refunded !== n.refunded || was.status !== n.status && (ORDERS.failed(n.status) || n.status === 'cancelled'))) money = true; }
   failed.forEach(o => tellFailed(o, o.srv.status)); // after the loop: the note also says how the other packages are
   return {ids, money}; };

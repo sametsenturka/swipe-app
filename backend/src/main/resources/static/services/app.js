@@ -123,7 +123,7 @@ const sw = (k, label, sub, on) => `<button type="button" class="sw" role="switch
 const slotRow = (id, opts, cur) => `<div class="slots" role="group" aria-label="${id}">${opts.map(([v, l, s, dis]) => `<button type="button" data-slot="${esc(v)}" aria-pressed="${cur === v}"${dis ? ' disabled' : ''}>${l}${s ? `<small>${s}</small>` : ''}</button>`).join('')}</div>`;
 const showErr = (id, msg) => { const e = $(id + 'Err'), i = $(id); if (!e) return; e.textContent = msg || ''; e.hidden = !msg; if (i) msg ? i.setAttribute('aria-invalid', 'true') : i.removeAttribute('aria-invalid'); };
 const storeRow = st => { const cfg = SVC[st.svc]; const sub = [st.rating ? '★ ' + st.rating.toFixed(1) + ` (${st.reviews.toLocaleString('en-US')})` : '', st.cuisine, st.eta ? st.eta[0] + '–' + st.eta[1] + ' min' : '', st.fee === 0 || (S.plus && cfg.plusFreeOver != null) ? 'Free delivery' + (st.fee && S.plus ? ' with swipe+' : '') : tl0(st.fee) + ' delivery'].filter(Boolean).join(' · ');
-  return `<button type="button" class="store${st.closed ? ' closed' : ''}" data-go="store/${st.id}"><span class="lg" aria-hidden="true">${esc(st.mono || st.n.slice(0, 2))}${API.pic(st.id)}</span><span class="main"><b>${esc(st.n)}</b><small>${sub}</small>${st.closed ? `<small>Closed · opens ${st.closed}</small>` : st.offer ? `<span class="of">${esc(st.offer)}</span>` : ''}</span>${S.favs.includes(st.id) ? '<span class="vh">Saved</span>' : ''}</button>`; };
+  return `<button type="button" class="store${st.closed ? ' closed' : ''}" data-go="store/${st.id}"><span class="lg" aria-hidden="true">${esc(st.mono || st.n.slice(0, 2))}${API.pic(st.id)}</span><span class="main"><b>${esc(st.n)}</b><small>${sub}</small>${typeof noOrders === 'function' && noOrders(st) ? '<small>Not taking orders right now</small>' : st.closed ? `<small>Closed · opens ${st.closed}</small>` : st.offer ? `<span class="of">${esc(st.offer)}</span>` : ''}</span>${S.favs.includes(st.id) ? '<span class="vh">Saved</span>' : ''}</button>`; };
 const PN = new Set(); // proper nouns, filled at boot
 const lcf = n => { const w = n.split(' ')[0].replace(/[^\wÇĞİÖŞÜçğıöşü]/g, ''); return PN.has(w) ? n : n[0].toLowerCase() + n.slice(1); };
 const riskLine = txt => `<p class="riskline" data-ds-risk>${txt}</p>`;
@@ -194,6 +194,10 @@ const reorderRows = () => { const done = S.orders.filter(o => orderDone(o) && !o
   const rows = done.map(o => [o.svc, o.store, STORES[o.store].n, o.lines.map(l => ITEMS[l.item].n).slice(0, 2).join(', ') + ' · ' + tl0(o.total)]);
   return rows.map(([svc, sid, n, d]) => `<button type="button" class="row" data-go="store/${sid}"><span class="tk" aria-hidden="true">${ico(I[svc])}</span><span class="main"><b>${esc(n)}</b><small>${esc(d)}</small></span></button>`).join(''); };
 
+/* [O4] stores that do not take orders now, from the server: paused by their seller, or nobody runs them */
+const CLOSED = new Set();
+const noOrders = st => CLOSED.has(st.id);
+API.whenReady().then(() => API.req('GET', '/api/catalog/closed').then(r => { CLOSED.clear(); (r.stores || []).forEach(x => CLOSED.add(x)); if (CLOSED.size) rerender(); }).catch(() => {}));
 /* store page (generic; services can override the body with cfg.storeBody) */
 R.store = id => { const st = STORES[id]; if (!st) return bar('Store') + '<p class="empty">This store is not available.</p>';
   const cfg = SVC[st.svc]; if (cfg.storeView) return cfg.storeView(st);
@@ -203,7 +207,7 @@ const genericStore = st => { const cfg = SVC[st.svc]; const items = storeItems(s
   return bar(esc(st.n), `<button class="ic" type="button" data-fav="${st.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remove from saved' : 'Save store'}">${ico(I.heart)}</button><button class="ic" type="button" data-msg="Link copied" aria-label="Share">${ico(I.share)}</button>${basketBtn(st.id)}`) +
   `<div class="shead"><div style="display:flex;gap:14px;align-items:center"><span class="lg" aria-hidden="true">${esc(st.mono || st.n.slice(0, 2))}${API.pic(st.id)}</span><div><h2 class="h" style="margin:0">${esc(st.n)}</h2><p class="body" style="margin:2px 0 0">${esc([st.cuisine, st.area].filter(Boolean).join(' · '))}</p></div></div>
   <div class="facts"><div><small>Rating</small><b>${st.rating ? '★ ' + st.rating.toFixed(1) : 'New'}</b></div><div><small>${st.pickup ? 'Ready in' : 'Delivery'}</small><b>${st.eta[0]}–${st.eta[1]} min</b></div><div><small>Fee</small><b>${st.pickup ? 'None' : fees(st).plusFree || st.fee === 0 ? 'Free' : tl0(st.fee)}</b></div></div>
-  ${st.closed ? `<p class="risk strong">Closed now. You can schedule an order for later.</p>` : ''}
+  ${noOrders(st) ? '<p class="risk strong">Not taking orders right now. Try again later.</p>' : st.closed ? `<p class="risk strong">Closed now. You can schedule an order for later.</p>` : ''}
   ${cfg.storeExtras ? cfg.storeExtras(st) : ''}
   <div class="chips" role="group" aria-label="Menu sections" style="margin-top:16px">${secs.map(s => `<button type="button" class="chip" data-jump="${esc(s)}">${esc(s)}</button>`).join('')}</div></div>
   <div class="pad">${secs.map(s => `<div class="sh" id="sec-${esc(s).replace(/\W/g, '')}"><h2>${esc(s)}</h2></div>${items.filter(i => i.sec === s).map(itemRow).join('')}`).join('')}
@@ -282,7 +286,9 @@ R.checkout = id => { const st = STORES[id]; if (!st) return notFound('Checkout',
   ${cfg.modes ? `<div class="seg" role="group" aria-label="How you get it" style="margin-top:16px">${cfg.modes.map(([k, l]) => `<button type="button" data-mode="${k}" aria-pressed="${CO.mode === k}">${l}</button>`).join('')}</div>` : ''}
   ${CO.mode === 'pickup' ? `<div class="sh"><h2>Pick up from</h2></div><div class="list"><div class="row"><span class="tk" aria-hidden="true">${ico(I.pin)}</span><span class="main"><b>${esc(st.n)}</b><small>${esc(st.addr || st.area)} · ready in ${st.eta[0]} min</small></span></div></div>` :
     cfg.recipient ? '' : `<div class="sh"><h2>Deliver to</h2></div><div class="list"><button type="button" class="row" data-sheet="addr" aria-haspopup="dialog"><span class="tk" aria-hidden="true">${ico(I.pin)}</span><span class="main"><b>${esc(ADDR().label)} · ${esc(ADDR().area)}</b><small>${esc(ADDR().line)}${ADDR().note ? ' · ' + esc(ADDR().note) : ''}</small></span><span class="mute" style="font-size:14px">Change</span></button></div>
-    ${cfg.dropoff ? `<div class="field" style="margin-top:12px"><span class="lbl" id="dol">Drop-off</span><div role="radiogroup" aria-labelledby="dol">${radio('drop', 'door', CO.dropoff, 'Hand it to me')}${radio('drop', 'leave', CO.dropoff, 'Leave at the door', 'The courier sends a photo')}</div></div>` : ''}`}
+    ${cfg.dropoff || ORDERS.has(st.svc) ? `<div class="field" style="margin-top:12px"><span class="lbl" id="dol">Drop-off</span><div role="radiogroup" aria-labelledby="dol">${radio('drop', 'door', CO.dropoff, 'Hand it to me', ORDERS.has(st.svc) ? 'You tell the courier your 4-digit code' : '')}${radio('drop', 'leave', CO.dropoff, 'Leave at the door', ORDERS.has(st.svc) ? 'No code needed. Not for orders paid at the door or with items for 18 and over' : 'The courier sends a photo')}</div><p class="err" id="doorErr" hidden></p></div>` : ''}
+    ${ORDERS.has(st.svc) ? `<div class="field"><label for="dnote">Note for the courier (optional)</label><textarea id="dnote" class="giftmsg" maxlength="200" placeholder="For example: ring twice, 3rd floor" aria-describedby="dnoteErr">${esc(CO.dnote || '')}</textarea><p class="err" id="dnoteErr" hidden></p></div>` : ''}
+    ${st.svc === 'food' ? `<div class="chips" role="group" aria-label="Cutlery"><button type="button" class="chip" data-cut="1" aria-pressed="${!!CO.cutlery}">Send cutlery</button></div>` : ''}`}
   ${cfg.timing !== false ? `<div class="sh"><h2>When</h2></div><div class="seg" role="group" aria-label="When"><button type="button" data-when="now" aria-pressed="${CO.when === 'now'}"${st.closed ? ' disabled' : ''}>${st.closed ? 'Closed now' : 'Now · ' + st.eta[0] + '–' + st.eta[1] + ' min'}</button><button type="button" data-when="later" aria-pressed="${CO.when === 'later'}">Schedule</button></div>
     ${CO.when === 'later' ? `<div style="margin-top:12px">${slotRow('Delivery time', (cfg.slots || defaultSlots)(st), CO.slot)}<p class="err" id="slotErr" hidden></p></div>` : ''}` : ''}
   ${cfg.checkoutExtras ? cfg.checkoutExtras(st) : ''}
@@ -299,8 +305,10 @@ on('when', v => { CO.when = v; if (v === 'now') CO.slot = null; rerender(); });
 on('slot', v => { CO.slot = v; rerender(); });
 on('tip', v => { CO.tip = +v; rerender(); });
 RADIO.drop = v => { CO.dropoff = v; rerender(); };
+on('cut', () => { CO.cutlery = !CO.cutlery; rerender(); });
 after.checkout = id => { const st = STORES[id]; if (!st) return; const cfg = SVC[st.svc];
   $('promo')?.addEventListener('input', e => { CO.promo = e.target.value.toUpperCase(); });
+  $('dnote')?.addEventListener('input', e => { CO.dnote = e.target.value; });
   $('promoGo')?.addEventListener('click', () => { const v = CO.promo.trim(); if (!v) return showErr('promo', 'Enter a code.'); if (v !== 'SWIPE50') { CO.promoOk = null; return showErr('promo', 'This code is not valid or has expired.'); } if (S.orders.some(o => o.svc === st.svc && o.promo && o.srv?.status !== 'rejected')) return showErr('promo', 'This code is for your first order in this service.'); CO.promoOk = {v:50, l:'₺50 off'}; rerender(); });
   cfg.afterCheckout && cfg.afterCheckout(st);
   $('place').addEventListener('click', async () => { if (CO.when === 'later' && !CO.slot && cfg.timing !== false) { showErr('slot', 'Choose a time.'); return $('slotErr').scrollIntoView({block:'center'}); }
@@ -311,7 +319,8 @@ after.checkout = id => { const st = STORES[id]; if (!st) return; const cfg = SVC
     if (S.sim.noCouriers && CO.mode !== 'pickup' && CO.when === 'now') { openSheet(`<h2 id="sheetT">No couriers nearby right now</h2><p class="body">Demand is high in ${esc(ADDR().area)}. Nothing was charged. You can schedule for later or pick it up yourself.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" data-close>Choose a time</button></div>`); return; }
     const oid = rid(cfg.prefix || 'S'), pb = $('place'); pb.disabled = true;
     const srv = await API.cmd('/api/services/orders', {id:oid, store:id, lines:S.carts[id].map(l => ({k:l.k, item:l.item, q:l.q, opts:l.opts || {}, note:l.note || '', ...(cfg.replacements ? {repl:replOf(l.repl || S.repl)} : {})})), mode:CO.mode, tip:CO.tip || 0,
-      promoCode:CO.promoOk ? CO.promo.trim() : null, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, plus:!!S.plus, total:Math.round(tot * 100) / 100, extra:CO.extra,
+      promoCode:CO.promoOk ? CO.promo.trim() : null, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, plus:!!S.plus, total:Math.round(tot * 100) / 100,
+      extra:ORDERS.has(st.svc) && CO.mode !== 'pickup' ? {...CO.extra, dnote:(CO.dnote || '').trim(), door:!cfg.recipient && CO.dropoff === 'leave', cutlery:!!CO.cutlery} : CO.extra,
       ...(ORDERS.has(st.svc) && !cfg.recipient && CO.mode !== 'pickup' ? {address:[ADDR().line, ADDR().area, ADDR().note].filter(Boolean).join(', ')} : {})}, showErr);
     pb.disabled = false; if (!srv) return;
     if (S.pay === 'balance') S.balance -= tot;
@@ -331,7 +340,7 @@ R.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return bar(
   return bar(o.svc === 'market' ? 'Order details' : 'Your order', `<button class="ic" type="button" data-go="help/${o.id}" aria-label="Help with this order">${ico(I.help)}</button>`) +
   `<div class="pad"><h2 class="h" aria-live="polite" id="tHead">${head}</h2><p class="body" id="tSub">${sub}</p>
   ${!done && (!o.sched || o.srv && o.srv.status !== 'placed') ? `<ol class="tl">${(o.srv ? realStages(o) : cfg.stages).map((s, i) => `<li class="${i <= st ? 'done' : ''}"><b>${s[0]}</b><small>${i < st ? 'Done' : i === st ? 'Now' : 'Next'}</small></li>`).join('')}</ol>` : ''}
-  ${packCard(o)}${outNote(o)}${cfg.trackExtras ? cfg.trackExtras(o, st) : ''}
+  ${codeCard(o)}${packCard(o)}${outNote(o)}${cfg.trackExtras ? cfg.trackExtras(o, st) : ''}
   <div class="sh"><h2>${esc(o.title)}</h2></div>${kvl([['Order number', o.id], ...(o.lines || []).map(l => [esc(l.q + ' × ' + ITEMS[l.item].n), tl(unitPrice(l) * l.q)]), o.del ? ['Delivery', tl(o.del)] : null, o.fees ? ['Fees', tl(o.fees)] : null, depRow(o.deposit), o.tip ? ['Tip', tl(o.tip)] : null, o.promo ? ['Promo', '−' + tl(o.promo)] : null, offRow(o.title, o.off), ...outRows(o), ['Paid with', PAYS().find(p => p[0] === o.pay)[1]], ['Total', tl(nowTotal(o)), 1]])}
   ${done && !orderOff(o) ? `<div class="dock2"><button type="button" class="btn secondary" data-go="help/${o.id}">Report<span class="vh"> a problem</span></button>${o.rated ? '' : `<button type="button" class="btn primary" data-go="rate/${o.id}">Rate order</button>`}</div>` : ''}
   ${(o.srv ? o.srv.status === 'placed' : !done && (st === 0 || o.sched)) ? `<button type="button" class="btn secondary full" id="cancelBtn" aria-haspopup="dialog" style="margin-top:16px">Cancel order</button>` : ''}
@@ -351,12 +360,16 @@ R.rate = id => { const o = S.orders.find(x => x.id === id); if (!o) return notFo
   ${starRow('s', cfg.rateStore || 'The store')}${o.mode !== 'pickup' && cfg.rateCourier !== false ? starRow('c', 'The courier') : ''}
   ${RT.s && RT.s < 4 ? `<div class="field"><span class="lbl" id="tl">What went wrong?</span><div class="wrapchips" role="group" aria-labelledby="tl">${(cfg.badTags || ['Cold or late', 'Missing item', 'Wrong item', 'Packaging']).map(t => `<button type="button" class="chip" data-rtag="${t}" aria-pressed="${RT.tags.includes(t)}">${t}</button>`).join('')}</div></div>` : ''}
   ${o.lines ? `<div class="sh"><h2>Items</h2></div>${o.lines.map(l => `<div class="line"><span class="main"><b>${esc(ITEMS[l.item].n)}</b></span><div class="chips" role="group" aria-label="Rate ${esc(ITEMS[l.item].n)}" style="margin:0;padding:0"><button type="button" class="chip" data-ritem="${l.item}" data-v="1" aria-pressed="${RT.items[l.item] === 1}">Liked it</button><button type="button" class="chip" data-ritem="${l.item}" data-v="0" aria-pressed="${RT.items[l.item] === 0}">Not for me</button></div></div>`).join('')}` : ''}
-  <div class="field" style="margin-top:16px"><label for="rTxt">Comment (optional)</label><textarea id="rTxt" class="giftmsg" maxlength="400" style="min-height:90px"></textarea></div><p class="err" id="rateErr" hidden></p></div>${note()}
+  <div class="field" style="margin-top:16px"><label for="rTxt">Comment (optional)</label><textarea id="rTxt" class="giftmsg" maxlength="300" style="min-height:90px" aria-describedby="commentErr"></textarea><p class="err" id="commentErr" hidden></p></div><p class="err" id="rateErr" hidden></p></div>${note()}
   <div class="dock"><button type="button" class="btn primary" id="rateGo">Send rating</button></div>`; };
 on('star', (k, t) => { RT[k] = +t.dataset.n; rerender(); });
 on('rtag', v => { const i = RT.tags.indexOf(v); i < 0 ? RT.tags.push(v) : RT.tags.splice(i, 1); rerender(); });
 on('ritem', (k, t) => { RT.items[k] = +t.dataset.v; rerender(); });
-after.rate = id => { $('rateGo')?.addEventListener('click', () => { if (!RT.s) return showErr('rate', 'Choose stars for the store first.'); const o = S.orders.find(x => x.id === id); o.rated = {...RT, txt:$('rTxt').value}; save(); RT = {}; say('Thanks, your rating was sent'); go('track/' + id); }); };
+after.rate = id => { const b = $('rateGo'); b?.addEventListener('click', async () => { if (!RT.s) return showErr('rate', 'Choose stars for the store first.'); const o = S.orders.find(x => x.id === id);
+  if (o.srv) { // [C3] once per order, on the server; the store sees its stars
+    b.disabled = true; const r = await API.cmd('/api/services/orders/' + encodeURIComponent(id) + '/rating', {store:RT.s, courier:RT.c || null, comment:$('rTxt').value.trim() || null}, showErr, {soft:false}); b.disabled = false;
+    if (!r) return; }
+  o.rated = {...RT, txt:$('rTxt').value}; save(); RT = {}; say('Thanks, your rating was sent'); go('track/' + id); }); };
 
 /* help: report an issue per item, instant refund to balance (Uber Eats / Getir style) */
 let HP = {};
@@ -400,22 +413,26 @@ const courierChat = (name, presets) => { const msgs = [['them', presets[0]]];
    The words of each service are in SVC[..].real; what the swipe home and the panels share is in /js/orders.js.
    reason, courier and address are written by people: always through esc(). */
 const realOf = j => ({status:j.status, reason:j.reason ?? null, courier:j.courier ?? null, deliveredAt:j.deliveredAt ? new Date(j.deliveredAt).getTime() : null, refunded:+j.refunded || 0,
-  out:(j.out || []).map(x => ({k:x.k, amount:+x.amount})), empties:+j.empties || 0, address:j.address ?? null});
+  out:(j.out || []).map(x => ({k:x.k, amount:+x.amount})), empties:+j.empties || 0, address:j.address ?? null,
+  code:j.code ?? null, eta:j.eta ? new Date(j.eta).getTime() : null, late:!!j.late, leaveAtDoor:!!j.leaveAtDoor, rated:!!j.rated});
 const realStages = o => o.mode === 'pickup' ? [['Order sent'], ['Preparing'], ['Ready to collect'], ['Picked up']] : SVC[o.svc].stages;
 const realSlot = o => ORDERS.when(o.svc, o.at, o.sched, NOW()) ?? esc(o.sched);
 const realHead = o => { const s = o.srv.status; return s === 'cancelled' ? 'Cancelled' : ORDERS.failed(s) ? ORDERS.failedHead(s) : o.sched && s === 'placed' ? 'Scheduled' : o.sched && s === 'accepted' ? 'Accepted for ' + realSlot(o) : realStages(o)[orderStage(o)][0]; };
 /* minutes left by the store's own estimate; 0 when it is planned for later or the estimate has passed. Market takes days, so it shows none. */
-const realMin = o => o.sched || o.svc === 'market' || orderDone(o) || o.srv.status === 'ready' && o.mode === 'pickup' ? 0 : Math.max(0, Math.ceil(o.etaMin - (NOW() - o.at) / 60000));
+const realMin = o => o.sched || o.svc === 'market' || orderDone(o) || o.srv.status === 'ready' && o.mode === 'pickup' ? 0
+  : o.srv.eta ? Math.max(1, Math.ceil((o.srv.eta - NOW()) / 60000)) : Math.max(0, Math.ceil(o.etaMin - (NOW() - o.at) / 60000));
 const backTo = (o, v) => o.pay === 'balance' ? tl(v) + ' is back in your SwipeFinance balance.' : tl(v) + ' goes back to your card in 3–5 working days.';
 const realRefund = o => o.pay === 'door' ? 'You were not charged.' : backTo(o, o.total - (o.srv.refunded || 0));
 const realSub = o => { const s = o.srv, c = SVC[o.svc].real, who = s.courier && esc(s.courier), slot = o.sched ? 'For ' + realSlot(o) + '. ' : '';
   if (s.status === 'rejected') return `${s.reason ? `${c.who} said: “${esc(s.reason)}”. ` : c.who + ' could not take your order. '}${realRefund(o)}`;
   if (s.status === 'undelivered') return `The courier could not deliver your order. ${ORDERS.WHY[s.reason] ? ORDERS.WHY[s.reason] + '. ' : ''}${realRefund(o)}`;
-  if (s.status === 'cancelled') return realRefund(o);
+  if (s.status === 'cancelled') return (s.reason ? esc(s.reason) + ' ' : '') + realRefund(o);
   if (s.status === 'delivered') return (o.mode === 'pickup' ? 'Picked up' : 'Delivered' + (c.to ? c.to(o) : '')) + (s.deliveredAt ? ' at ' + hm(s.deliveredAt) : '') + '.' + (c.end || '');
   const t = s.status === 'placed' ? c.placed : s.status === 'accepted' ? (o.sched ? c.who + ' has accepted your order' : c.working) :
     s.status === 'picked_up' ? (who ? who + ' has your order' : 'Your courier picked it up') : o.mode === 'pickup' ? 'Your order is waiting for you at the restaurant' : who ? c.packed + '. ' + who + ' is coming to collect it' : c.packed + ' and waiting for a courier';
-  return (s.status === 'accepted' ? '' : slot) + t + (realMin(o) ? ` · about ${realMin(o)} min` : o.sched ? '.' : ''); };
+  return (s.status === 'accepted' ? '' : slot) + t + (s.late ? ` · running late, now about ${hm(s.eta)}` : s.eta && !o.sched ? ` · arrives about ${hm(s.eta)}` : realMin(o) ? ` · about ${realMin(o)} min` : o.sched ? '.' : ''); };
+/* [D1] the code the courier asks for at the door, while the order is on its way */
+const codeCard = o => !o.srv || !o.srv.code || orderDone(o) ? '' : `<div class="card" id="codeCard" style="margin-bottom:12px"><small>Delivery code</small><b style="font-size:28px;letter-spacing:6px">${esc(o.srv.code)}</b><small class="d">Tell it to the courier when they hand over your order. Nobody from swipe asks for it by phone.</small></div>`;
 /* the courier's card, in the step before the last one */
 const onTheWay = (o, st) => { if (orderDone(o) || st !== realStages(o).length - 2) return ''; const n = esc(o.srv?.courier || '');
   return `<div class="card" style="margin-bottom:12px"><div class="driver"><span class="av" aria-hidden="true">${n ? esc([...o.srv.courier][0]) : ico(I.user)}</span><div style="flex:1"><b style="margin:0">${n || 'Your courier'}</b><small class="d">On the way</small></div></div></div>`; };
@@ -452,12 +469,22 @@ const openReal = () => S.orders.some(o => o.srv && !orderDone(o));
    show it for two minutes from then. */
 const tellFailed = (o, status) => { o.rejAt = NOW(); const n = ORDERS.failedNote(o, status, restOf(o)); if (!S.inbox.some(x => x.id === n.id)) S.inbox.unshift(n); };
 const justFailed = () => S.orders.find(o => ORDERS.failed(o.srv?.status) && NOW() - (o.rejAt || 0) < 120000);
+/* [C4] one note per order and step, so another tab, a reload or the other page can not repeat it */
+const STEP_NOTES = {accepted:['acc-', o => `${SVC[o.svc].name}: ${o.title} accepted your order`, s => s.eta ? `Arrives about ${hm(s.eta)}` : 'It is being prepared'],
+  picked_up:['way-', o => `${SVC[o.svc].name}: your order is on the way`, s => (s.courier ? esc(s.courier) + ' is bringing it' : 'Your courier is bringing it') + (s.code && !s.leaveAtDoor ? `. Your code is ${s.code}` : '')],
+  delivered:['del-', o => `${SVC[o.svc].name}: delivered`, () => 'Enjoy. You can rate your order'],
+  cancelled:['exp-', o => `${SVC[o.svc].name}: order cancelled`, s => (s.reason ? s.reason + ' ' : '') + 'Your money is on its way back']};
+const tellStep = (o, was, n) => { const add = x => { if (!S.inbox.some(y => y.id === x.id)) S.inbox.unshift(x); };
+  const k = STEP_NOTES[n.status]; if (k && was.status !== n.status && (n.status !== 'cancelled' || n.reason)) add({id:k[0] + o.id, t:k[1](o), d:k[2](n), go:'track/' + o.id, read:false});
+  if (n.late && !was.late) add({id:'late-' + o.id, t:`${SVC[o.svc].name}: running late`, d:n.eta ? `${o.title} needs more time. New time about ${hm(n.eta)}` : `${o.title} needs more time`, go:'track/' + o.id, read:false}); };
 const takeReal = rows => { const ids = [], failed = []; let money = false;
   for (const j of rows) { const o = ORDERS.has(j.svc) && S.orders.find(x => x.id === j.id); if (!o) continue;
     const n = realOf(j), was = o.srv && realOf(o.srv);
     if (was && JSON.stringify(was) === JSON.stringify(n)) continue;
     o.srv = n; o.status = n.status === 'cancelled' ? 'cancelled' : 'placed'; ids.push(o.id);
     if (ORDERS.failed(n.status) && was?.status !== n.status) failed.push(o);
+    if (was) tellStep(o, was, n);
+    if (n.rated && !o.rated) o.rated = true;
     if (was && (was.refunded !== n.refunded || was.status !== n.status && (ORDERS.failed(n.status) || n.status === 'cancelled'))) money = true; }
   failed.forEach(o => tellFailed(o, o.srv.status)); // after the loop: the note also says how the other packages are
   return {ids, money}; };
