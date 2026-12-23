@@ -10,7 +10,7 @@ This repository is the working app: a **Java Spring Boot** backend on **Postgres
 | --- | --- |
 | `backend/` | Spring Boot 4 (Java 21) REST API, Flyway migrations, serves the web client. |
 | `frontend/` | Web client sources (one folder per app) and `build.sh`, which writes them into `backend/src/main/resources/static`. |
-| `tests/` | Playwright + axe: 60 flow tests and the UI standards suite from the design system. |
+| `tests/` | Playwright + axe: 93 flow tests and the UI standards suite from the design system. |
 | `mobile/` | Expo app that shows the live site on a phone. |
 | `tools/` | `gen-seed.py` turns the prototype catalogue (`tools/catalog/*.json`) into seed migrations. |
 | `docs/ARCHITECTURE.md` | How it fits together, the API, the data model and what is still sample. |
@@ -25,7 +25,7 @@ cp .env.example .env        # then fill in DATABASE_URL, DATABASE_USER, DATABASE
 ./mvnw spring-boot:run      # Windows: mvnw.cmd spring-boot:run
 ```
 
-Open http://localhost:8080 (super app home), `/services/`, `/finance/`, `/invest/`, `/crypto/`, `/account/`. API docs: http://localhost:8080/api/docs.
+Open http://localhost:8080 (super app home), `/services/`, `/finance/`, `/invest/`, `/crypto/`, `/account/`, and the food order panels `/seller/` and `/courier/`. API docs: http://localhost:8080/api/docs.
 
 The first start creates the tables and loads the catalogue (Flyway). Visitors sign in or create an account first. `GUESTS=true` (on in the `dev` and `test` profiles) lets people look around with a guest account instead.
 

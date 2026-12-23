@@ -22,6 +22,8 @@
 | `/invest/` | SwipeInvest | `invest-src/inv.js` | `inv` |
 | `/crypto/` | SwipeCrypto | the same `inv.js`; the address decides which app it is | `inv` |
 | `/account/` | sign in, create account | `account-src/` | none |
+| `/seller/` | swipe seller, the restaurant's panel | `panel-src/panel.js`, `seller.js` | none |
+| `/courier/` | swipe courier, the courier's panel | `panel-src/panel.js`, `courier.js` | none |
 
 SwipeInvest and SwipeCrypto share one investment account, so buying power is the same in both; each shows only its own assets, orders and notifications, and a link to the other app's screen leads there. `app-look.css` (headers), `splash.html` (launch screen) and `web/img/apps/` (icons) are put into each app's page by `build.sh`.
 
@@ -54,12 +56,12 @@ Each app keeps one JSON document per user (`app_state`): addresses, baskets, wat
 
 | Who | Endpoint | Does |
 | --- | --- | --- |
-| Seller | `GET /api/seller/orders?status=` | Orders of the stores they own |
+| Seller | `GET /api/seller/orders?status=` | Orders of the stores they own, open ones first, at most 200 |
 | Seller | `POST /api/seller/orders/{ref}/accept`, `/ready` | Next step |
 | Seller | `POST /api/seller/orders/{ref}/reject` `{reason}` | Refunds a balance payment in the same transaction; a SWIPE50 code can be used again |
 | Seller | `POST /api/seller/orders/{ref}/hand-over` | Pickup orders: given to the customer |
 | Courier | `GET /api/courier/orders/available` | Ready packages nobody took: store and package only, nothing about the customer |
-| Courier | `GET /api/courier/orders` | Their own packages, with the customer's name and address until delivered |
+| Courier | `GET /api/courier/orders` | Their own packages, with the customer's name and address until delivered; open ones first, at most 200 |
 | Courier | `POST /api/courier/orders/{ref}/claim`, `/release` | Take a package (409 when another courier has it), or give it back before collecting it |
 | Courier | `POST /api/courier/orders/{ref}/pick-up`, `/deliver` | Next step |
 
@@ -74,6 +76,45 @@ The customer reads it from `GET /api/services/orders` (all) and `GET /api/servic
 `frontend/build.sh` cuts the SwipeFinance kit out of `core.js` by line number (1–39 and 96–158): do not add or remove lines before line 158 there.
 
 Errors come back as RFC 9457 problems with `field` and a sentence; the page shows them under that field, the same way as its own checks.
+
+## Seller and courier panels
+
+`/seller/` and `/courier/` are pages of their own on the services shell, with `panel-src/panel.css`. They do not load `api.js`, which uses the customer's session and may open a guest account.
+
+- **Session.** `swipe.seller.auth` and `swipe.courier.auth` in localStorage, next to the customer's `swipe.auth`, so all three can be open in one browser. After the password the panel asks for its order list: 403 means the wrong role, and then nothing is kept. That token is not signed out on the server, as signing out ends every session of the account. The "Sign out" button does do that.
+- **Asking.** 5 seconds after the last answer, one request at a time (the courier's two lists one after the other). When the page is seen again it asks at once. While hidden the courier's page does not ask. The seller's page asks every 30 seconds and shows how many orders wait for an answer in the tab's title: "(2) swipe seller". Browsers may slow timers in a tab that has been hidden for some minutes to about once a minute, and a phone may stop them altogether; real alerts need push notifications.
+- **Drawing.** Only when the page would look different; the time since the order is filled in separately. The reason for a rejection is typed in a sheet outside the list, and kept as a draft per order until it is sent or the page is left.
+- **Buttons.** One action per order at a time, with an `Idempotency-Key`. A running question is dropped first, so an older answer can not undo the step. A second tap at the same place within 0.6 s is ignored, as the next card may have moved up there. After any error, 409 included, the message shows and the list is asked for again. "Delivered" and, for pickup, "Handed over" ask once more; the other steps are one tap.
+- **Text.** Names, notes, addresses, options, store names and `scheduled` go through `esc()`; toasts use `textContent`.
+- **Layout.** From 900px the open lists stand side by side, wider than the 440px frame. The design-system test L2 therefore does not apply to these two pages.
+
+### Giving someone a role on the live database
+
+There is no screen for this. The person first creates an account at `/account/`. Then run this in the Neon SQL editor, on database `swipe`, with the email in small letters. Each `update` must say 1 row; if not, use `rollback` instead of `commit`.
+
+```sql
+-- a seller and their store
+begin;
+update users set role = 'seller' where email = 'person@example.com' and not guest;
+update stores set owner_id = (select id from users where email = 'person@example.com' and role = 'seller')
+ where id = 'b-burger' and svc = 'food' and owner_id is null;
+commit;
+
+-- a courier
+update users set role = 'courier' where email = 'person@example.com' and not guest;
+
+-- check: every food store with its owner, and everyone with a role
+select s.id, s.name, u.email, u.role from stores s left join users u on u.id = s.owner_id where s.svc = 'food' order by s.id;
+select email, display_name, role from users where role <> 'customer' order by role, email;
+
+-- take it back
+begin;
+update stores set owner_id = null where owner_id = (select id from users where email = 'person@example.com');
+update users set role = 'customer' where email = 'person@example.com';
+commit;
+```
+
+An account has one role, a store one owner; a seller may own several stores. The role counts from the next request, without signing in again. Orders of a food store without an owner stay `placed`, because nobody can accept them: give every open food store an owner. Before taking a courier's role back, let them deliver or give back their packages.
 
 ## Data model
 
@@ -90,4 +131,4 @@ Errors come back as RFC 9457 problems with `field` and a sentence; the page show
 ## Next
 
 1. Native screens in the Expo app against the same API.
-2. Seller and courier screens; real statuses for the other services; push notifications.
+2. A screen to give roles and stores; real statuses for the other services; push notifications.

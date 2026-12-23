@@ -552,6 +552,34 @@ class FoodOrderFlowTest {
     assertEquals(field, r.body().path("field").asString());
   }
 
+  // ── panels ──
+
+  @Test
+  void openOrdersAreNotCutOffByNewerPastOnes() throws Exception {
+    String waiting = place(burger("delivery", "balance")), carried = readyPackage();
+    ok("ready", carry(courier, carried, "claim"));
+    db.sql("update service_orders set placed_at = now() - interval '1 day' where ref in (?::uuid, ?::uuid)").params(waiting, carried).update();
+    db.sql("""
+        insert into service_orders (user_id, id, svc, store_id, title, mode, pay, subtotal, total, status, stage_ms, courier_id)
+        select ?, 'F-' || (900000 + n), 'food', 'b-burger', 'Burger Yard', 'delivery', 'card', 1, 1, 'delivered', 1000, ? from generate_series(1, 201) n""")
+        .params(customer.id(), courier.id()).update();
+    JsonNode sold = call(seller, "GET", "/api/seller/orders", null).body(), taken = call(courier, "GET", "/api/courier/orders", null).body();
+    assertEquals(200, sold.size());
+    assertEquals(200, taken.size());
+    assertTrue(find(sold, waiting) != null && find(sold, carried) != null);
+    assertTrue(find(taken, carried) != null);
+  }
+
+  @Test
+  void panelPagesOpenWithoutASession() throws Exception {
+    for (String p : List.of("seller", "courier")) {
+      HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/" + p + "/")).build(), HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, r.statusCode());
+      assertTrue(r.body().contains("<title>swipe " + p + "</title>"));
+      assertFalse(r.body().contains("api.js")); // that one uses the customer's session
+    }
+  }
+
   // ── deleting people ──
 
   @Test

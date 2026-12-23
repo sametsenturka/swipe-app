@@ -1,0 +1,51 @@
+
+/* ───── seller and courier panels ───── */
+.sheet .sheetx{position:absolute;top:8px;right:12px}
+.sheet h2:first-of-type{padding-right:44px}
+.stack{display:grid;gap:8px;margin-top:12px}
+.btn[aria-disabled=true]{background:var(--tile2);color:var(--mute);cursor:not-allowed}
+.login{padding:calc(56px + env(safe-area-inset-top)) 20px 0}
+.login .big{margin:4px 0 8px}
+.login .risk{font-size:14px;margin:0 0 16px}
+.login form{margin-top:20px}
+.who{margin:0;padding:0 20px 8px;font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+.cols{padding:4px 20px 0}
+.order{margin:0 0 12px;overflow-wrap:anywhere}
+.order header{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.order header b{margin:0;min-width:0}
+.order .ago,.order .stt{flex:none;font:500 13px var(--font-body);color:var(--mute);font-variant-numeric:tabular-nums}
+.order .stt.rejected{color:var(--alert)}
+.order .sub{margin:2px 0 0;font-size:13px;color:var(--mute)}
+.order .tags{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+.order .badge{font-size:12px;padding:3px 8px}
+.lines{list-style:none;margin:12px 0;padding:0}
+.lines li{display:flex;gap:10px;padding:4px 0}
+.lines li>span:last-child{min-width:0}
+.lines .q{flex:none;min-width:24px;font-weight:600;font-variant-numeric:tabular-nums}
+.lines b{margin:0;font-size:15px}
+.lines small{font-size:13px;letter-spacing:0;font-weight:400}
+.lnote{display:block;margin-top:4px;padding:6px 10px;border-radius:8px;background:var(--tile);font-size:14px;font-weight:500}
+.order .kv{margin-top:12px}
+.order .kv div{padding:8px 0}
+.order .kv dt{flex:none}
+.order .kv dd{min-width:0}
+.order .due{margin:0;font-size:17px}
+.acts{display:flex;gap:8px;margin-top:12px}
+.acts .btn{flex:1}
+.acts .wait{margin:0;font-size:14px;color:var(--mute)}
+.tabbar .cnt{font-size:11px}
+/* On a computer the lists stand side by side and the menu moves to the top: wider than the 440px frame on purpose. */
+@media(min-width:900px){
+.app:has(.tabbar:not([hidden])){max-width:1280px;display:flex;flex-direction:column}
+.app:has(.tabbar:not([hidden])) .toast{bottom:32px}
+.tabbar:not([hidden]){order:-1;position:sticky;top:0;bottom:auto;left:auto;transform:none;max-width:none;border-top:0;border-bottom:1px solid var(--line);padding:4px 14px;display:flex}
+.tabbar button{flex-direction:row;gap:8px;min-height:48px;padding:0 14px;font-size:14px}
+.cols.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:20px;align-items:start}
+.cols:not(.board) .col{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 20px;align-items:start}
+.cols:not(.board) .empty{grid-column:1/-1}
+.cols .sh{margin-top:12px;justify-content:flex-start}
+.sheet{bottom:auto;top:50%;border-radius:16px;transform:translate(-50%,100vh)}
+.sheet.on{transform:translate(-50%,-50%)}
+.sheet .grab{display:none}
+.sheet h2:first-of-type{margin-top:12px}
+}

@@ -42,9 +42,10 @@ public class FoodOrders {
 
   // ── seller ──
 
+  /** Open orders first, so the limit only ever cuts off old ones. */
   public List<Map<String, Object>> forSeller(UUID seller, String status) {
     if (status != null && !STATUSES.contains(status)) throw ApiException.invalid("status", "This status is not known.");
-    return db.sql(SELLER_VIEW + " and (?::text is null or o.status = ?) order by o.placed_at desc limit 200")
+    return db.sql(SELLER_VIEW + " and (?::text is null or o.status = ?) order by (o.status in ('placed', 'accepted', 'ready')) desc, o.placed_at desc limit 200")
         .params(seller, status, status).query((rs, i) -> sellerView(rs)).list();
   }
 
@@ -95,8 +96,9 @@ public class FoodOrders {
         .query((rs, i) -> packageView(rs)).list();
   }
 
+  /** Packages still to deliver first, for the same reason as {@link #forSeller}. */
   public List<Map<String, Object>> forCourier(UUID courier) {
-    return db.sql(PACKAGE_VIEW + " and o.courier_id = ? order by o.placed_at desc limit 200").param(courier)
+    return db.sql(PACKAGE_VIEW + " and o.courier_id = ? order by (o.status <> 'delivered') desc, o.placed_at desc limit 200").param(courier)
         .query((rs, i) -> courierView(rs)).list();
   }
 

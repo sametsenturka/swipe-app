@@ -39,6 +39,8 @@ Pattern tests (tab bar, sheet, carousel, toast, address picker, crypto risk line
 
 `tests/flow-food-status.spec.ts` (FS1–FS16) walks a food order through its real statuses, moved on by the local seller and courier: delivery, pickup, planned, rejected, no connection, how often it asks, escaping. It needs a local server with the `dev` profile (SV12 uses the same accounts), otherwise it skips itself. Target: `SERVICES_URL`.
 
+`tests/flow-food-panels.spec.ts` (PN1–PN15) walks the seller and courier panels next to a customer in one browser: delivery, rejection, pickup, two couriers, wrong role, double taps, 409, how often they ask (hidden too), escaping, layout. Same server and `SERVICES_URL` as above.
+
 `tests/flow-services.spec.ts` (SV1–SV14) walks swipe services: food options, checkout, tip, cancel refund, dietary filter, express minimum, replacements and age check, photo list, market variants, per-seller shipping, instalments, price alert, ride PIN and safety, cash only for taxis, water subscription, flower recipient checks, help refund, one search, activity. Target: `SERVICES_URL` or `../01-prototypes/swipe-services.html`. For the standards suite add `?demo=full` to seed baskets and orders in every state (`F-100201` live food order, `R-100300` live ride), and `&theme=dark` for the dark theme.
 
 `tests/flow-invest.spec.ts` (INV1–INV22) walks SwipeFinance invest: risk profile gate, order ticket errors and review, options approval and quiz, payoff numbers, futures leverage gate, signed gains and losses, alerts, AI labels, no celebration, keyboard chart reading, portfolio chart = total, confirmed cancel, account opening with W-8BEN, offline pause, rejected far limit, Max chip, watchlists, opt-in dark theme. Target: `INVEST_URL` or `../01-prototypes/swipe-invest.html`. To run the standards suite on a ticket screen, add `?demo=pro` (risk profile and level 3 already set), for example `SWIPE_URL='file:///…/swipe-invest.html?demo=pro#order/NVDA/buy'`. Add `&sim=offline`, `&sim=stale`, `&sim=halt` or `&theme=dark` to test those states; V1 and V4 then check against the dark token values.
@@ -82,3 +84,7 @@ Run against the built pages with the API client offline, in Edge (`PW_CHANNEL=ms
 ## Getting back (20 Dec 2026)
 
 `tests/flow-navigation.spec.ts` (NAV1–NAV4): the arrow to the swipe home on every app's main screens, Back on inner screens, stepping back inside account opening, and closing sheets. Run the same way as above: 60 of 60 flow tests passed.
+
+## Seller and courier panels (23 Dec 2026)
+
+Against a local server (`dev` profile, database `swipe_test`): 93 of 93 flow tests passed (78 from before, 15 new). Standards suite on the sign-in page and three signed-in screens: everything applicable passes except L2 on the signed-in screens, which are wider than 440px on a computer on purpose (see `docs/ARCHITECTURE.md`).
