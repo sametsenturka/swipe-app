@@ -23,6 +23,12 @@ class OrderStandardsTest extends OrderFlowBase {
     db.sql("update service_orders set placed_at = now() - make_interval(mins => ?) where ref = ?::uuid").params(minutes, ref).update();
   }
 
+  /** order_events only grows (V20); a test that moves one back in time says so in the same statement. */
+  void backdate(String ref, int minutes, String status) {
+    db.sql("update order_events set created_at = now() - make_interval(mins => ?) where order_ref = ?::uuid and to_status = ?"
+        + " and (select set_config('swipe.edit_history', 'on', true)) is not null").params(minutes, ref, status).update();
+  }
+
   JsonNode mine(String ref) throws Exception {
     return find(call(customer, "GET", "/api/services/orders", null).body(), ref);
   }
@@ -131,10 +137,10 @@ class OrderStandardsTest extends OrderFlowBase {
   void t4_theAdminSeesWhatWaitsTooLong() throws Exception {
     User admin = user("admin");
     String waiting = place(burger("delivery", "balance")), late = place(burger("delivery", "balance")), alone = readyPackage(), fine = place(burger("delivery", "balance"));
-    db.sql("update order_events set created_at = now() - interval '6 minutes' where order_ref = ?::uuid").param(waiting).update();
+    backdate(waiting, 6, "placed");
     ok("accepted", sell(seller, late, "accept"));
     db.sql("update service_orders set accepted_at = now() - interval '30 minutes' where ref = ?::uuid").param(late).update();
-    db.sql("update order_events set created_at = now() - interval '11 minutes' where order_ref = ?::uuid and to_status = 'ready'").param(alone).update();
+    backdate(alone, 11, "ready");
     JsonNode stuck = call(admin, "GET", "/api/admin/stuck", null).body();
     assertEquals("no_answer", find(stuck, waiting).path("why").asString());
     assertEquals("late", find(stuck, late).path("why").asString());
