@@ -329,20 +329,16 @@ public class StoreOrders {
    * for 10 minutes with no courier. Only to look at: the admin calls the store or a courier.
    */
   public List<Map<String, Object>> stuck() {
-    return db.sql("""
-        select x.* from (
-          select o.ref, o.id, o.svc, o.title, o.status, o.placed_at,
-            case when o.status = 'placed' then 'no_answer' when\s""" + LATE + """
-         then 'late' else 'no_courier' end as why,
-            coalesce((select u.email from users u where u.id = case when o.svc = 'market' then ms.owner_id else s.owner_id end), '') as owner,
-            (select e.created_at from order_events e where e.order_ref = o.ref and e.to_status = o.status order by e.id desc limit 1) as since
-          from service_orders o\s""" + STORE + """
-         where\s""" + IN_FLOW + """
-         and o.status in ('placed', 'accepted', 'ready') and coalesce(trim(o.scheduled), '') = '') x
-        where (x.why = 'no_answer' and x.since < now() - interval '5 minutes') or x.why = 'late'
-           or (x.why = 'no_courier' and x.status = 'ready' and x.since < now() - interval '10 minutes'
-               and exists (select 1 from service_orders o2 where o2.ref = x.ref and o2.courier_id is null and o2.mode = 'delivery'))
-        order by x.since limit 200""").query((rs, i) -> {
+    String sql = "select x.* from (select o.ref, o.id, o.svc, o.title, o.status, o.placed_at, o.courier_id, o.mode,"
+        + " case when o.status = 'placed' then 'no_answer' when " + LATE + " then 'late' else 'no_courier' end as why,"
+        + " coalesce((select u.email from users u where u.id = " + OWNER + "), '') as owner,"
+        + " (select e.created_at from order_events e where e.order_ref = o.ref and e.to_status = o.status order by e.id desc limit 1) as since"
+        + " from service_orders o " + STORE + " where " + IN_FLOW
+        + " and o.status in ('placed', 'accepted', 'ready') and coalesce(trim(o.scheduled), '') = '') x"
+        + " where (x.why = 'no_answer' and x.since < now() - interval '5 minutes') or x.why = 'late'"
+        + " or (x.why = 'no_courier' and x.status = 'ready' and x.courier_id is null and x.mode = 'delivery' and x.since < now() - interval '10 minutes')"
+        + " order by x.since limit 200";
+    return db.sql(sql).query((rs, i) -> {
       Map<String, Object> m = new LinkedHashMap<>();
       m.put("ref", rs.getString("ref")); m.put("id", rs.getString("id")); m.put("svc", rs.getString("svc")); m.put("title", rs.getString("title"));
       m.put("status", rs.getString("status")); m.put("why", rs.getString("why")); m.put("owner", rs.getString("owner"));
