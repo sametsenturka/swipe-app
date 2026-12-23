@@ -66,6 +66,8 @@ public class DevPeople implements ApplicationRunner {
         onboarding.open(id);
         made++;
       }
+      // [K1] the dev couriers start on shift, so a local try needs no extra tap
+      db.sql("update users set courier_online = true where role = 'courier' and email in ('courier1@example.com', 'courier2@example.com') and not courier_online").update();
       db.sql("""
           update stores set owner_id = (select id from users where email = ? and role = 'seller')
           where owner_id is null and svc <> 'market'""").param(PEOPLE[0][0]).update();
