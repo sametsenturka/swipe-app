@@ -71,7 +71,7 @@ Status: **kept** means the server enforces it and a test in `OrderStandardsTest`
 | --- | --- | --- | --- |
 | E1 | Panels ask at most once every 5 seconds, one request at a time, and not while hidden (the seller every 30 seconds). | `panel.js` | kept |
 | E2 | A seller's and a courier's open orders always come whole (`?open=1`); past ones come in pages of 50 (`?limit=&before=`), with "Show older" in History. | `forSeller`, `forCourier`, `panel.js` | kept |
-| E3 | What the lists ask for every few seconds has a partial index: available packages, open orders per store and market seller, orders waiting for an answer, and the last event of a status. | `V11__order_standards.sql` | kept |
+| E3 | What the lists ask for every few seconds has a partial index: available packages, open orders per store and market seller, orders waiting for an answer, and the last event of a status. | `V21__order_standards.sql` | kept |
 
 ## Still open
 
