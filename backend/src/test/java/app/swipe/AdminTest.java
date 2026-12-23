@@ -34,7 +34,10 @@ class AdminTest extends OrderFlowBase {
     db.sql("update market_sellers set owner_id = null").update();
     db.sql("delete from service_orders").update();
     db.sql("delete from role_applications").update();
-    db.sql("delete from admin_actions").update();
+    tx.executeWithoutResult(s -> { // the log is only added to, see docs/TRIGGERS.md
+      db.sql("select set_config('swipe.edit_history', 'on', true)").query(String.class).single();
+      db.sql("delete from admin_actions").update();
+    });
     admin = named("admin").user;
     admin2 = named("admin").user;
   }

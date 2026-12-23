@@ -92,6 +92,8 @@ final class SamplePerson {
     // A made-up number with valid check digits; only the result is stored, never the number.
     if (verified) add(joined.plus(Duration.ofMinutes(9)), () -> s.finance.verify(id, "10000000146"));
     address();
+    // Dates ledger entries, transfers and order events back; without this the database refuses to change them (docs/TRIGGERS.md).
+    s.db.sql("select set_config('swipe.edit_history', 'on', true)").query(String.class).single();
     income();
     spending();
     if (verified) transfersAndSavings();
