@@ -7,7 +7,7 @@
 | Backend | Spring Boot 4.2, Java 21, Spring MVC | Asked for by the team. |
 | Data access | Spring `JdbcClient` and plain SQL | The schema is the product here (ledger, orders); SQL keeps every lock and constraint visible. |
 | Database | Postgres 17 on Neon, project `carsi-marketplace`, database `swipe` | Existing Neon project; a separate database so the marketplace demo is untouched. |
-| Migrations | Flyway (`backend/src/main/resources/db/migration`) | V1 schema, V2 services catalogue, V3 instruments, V4 username, V5 hardening (swipe+, token revocation, option holdings, idempotency), V6 store offers, V7 food order flow (roles, store owners, couriers, order events), V8 the same for express, water and flowers, V9 for market (sellers, packages), V10 admin role, applications and the admins' log. Runs on start. |
+| Migrations | Flyway (`backend/src/main/resources/db/migration`) | V1 schema, V2 services catalogue, V3 instruments, V4 username, V5 hardening (swipe+, token revocation, option holdings, idempotency), V6 store offers, V7 food order flow (roles, store owners, couriers, order events), V8 the same for express, water and flowers, V9 for market (sellers, packages), V10 admin role, applications and the admins' log, V20 triggers. Runs on start. |
 | Auth | Stateless JWT (HS256) via Spring Security resource server; BCrypt passwords | Email and password; an account is required. Guest accounts exist only with `GUESTS=true` (dev and test profiles). Signing out revokes the account's tokens. |
 | Web client | The approved prototypes, served by Spring Boot, with `api.js` in front | They pass the flow tests and the design-system standards. `mobile/` is an Expo app that shows the same site. |
 | API docs | springdoc, `/api/docs` | |
@@ -145,7 +145,7 @@ Errors come back as RFC 9457 problems with `field` and a sentence; the page show
 
 - **Warning.** Changing or removing an owner, or a seller's role, with open orders (`placed`, `accepted`, `ready`) answers 409 `open_orders` with their number. The panel shows it and sends the same again with `confirm: true`.
 - **Two at once.** Locks are taken in the order application, person, store. Of two admins the second gets 409 `already_decided`. Approving locks the account and reads its role again: one that is not `customer` any more gives 409 `not_customer` and is not written over.
-- **The admin role** can not be given or taken in the app, also not one's own. Only SQL does (below), and that is not in the log.
+- **The admin role** can not be given or taken in the app, also not one's own. Only SQL does (below), and that is not in the admins' log, only in the table `audit_log`.
 - **Not shown.** Of orders the admin gets counts only. No query here reads addresses, order contents or balances.
 
 ### The first admin on the live database
@@ -172,9 +172,13 @@ Orders of a store without an owner stay `placed`, because nobody can accept them
 update market_sellers set address = 'Street 1, District' where id = 'nw';
 ```
 
+## Triggers
+
+The database itself refuses to change history (ledger, transfers, order events, logs), a balance without its ledger entry, and a status step that does not exist. It writes every change of a role or a store owner to `audit_log`, also one made with SQL. The rules for triggers, the list and how to add one: [TRIGGERS.md](TRIGGERS.md) (in Turkish).
+
 ## Data model
 
-`users` · `app_state` · `accounts` (MAIN, INVEST, VAULT per currency) · `ledger_entries` (amount and balance after, every movement) · `service_configs`, `stores`, `market_sellers`, `items` · `service_orders`, `service_order_lines`, `order_events` · `role_applications`, `admin_actions` · `bills` · `transfers` · `fx_trades` · `instruments` · `invest_orders` · `positions`.
+`users` · `app_state` · `accounts` (MAIN, INVEST, VAULT per currency) · `ledger_entries` (amount and balance after, every movement) · `service_configs`, `stores`, `market_sellers`, `items` · `service_orders`, `service_order_lines`, `order_events` · `role_applications`, `admin_actions`, `audit_log` · `bills` · `transfers` · `fx_trades` · `instruments` · `invest_orders` · `positions`.
 
 ## Still sample or simulated
 
