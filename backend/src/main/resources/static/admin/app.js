@@ -110,24 +110,21 @@ const due = o => (+o.total || 0) - (+o.refunded || 0); // what is left of the to
 const WHY = Object.entries(ORDERS.WHY);
 const btn = (o, step, label, cls, dialog, line) => `<button type="button" class="btn ${cls}" data-ref="${esc(o.ref)}" data-step="${step}"${line == null ? '' : ` data-line="${esc(line)}"`}${dialog ? ' aria-haspopup="dialog"' : ''}${BUSY.has(o.ref) ? ' aria-disabled="true"' : ''}>${label}</button>`;
 const kv = rows => `<dl class="kv">${rows.filter(Boolean).map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl>`;
-const wide = matchMedia('(min-width:900px)');
 const tabNow = () => { const h = location.hash.slice(1); return C.tabs.some(t => t[0] === h) ? h : C.tabs[0][0]; };
-/** Side by side on a computer. The admin's lists are looked at one at a time. */
-const board = k => wide.matches && !C.single && k !== 'history';
-const section = (k, list) => { const t = C.tabs.find(x => x[0] === k); return `<section class="col" data-col="${k}" aria-label="${t[1]}">${C.head ? C.head(k) : ''}${board(k) ? `<div class="sh"><h2>${t[1]}</h2><span class="cnt">${list.length}</span></div>` : ''}${list.length ? list.map(o => C.card(o, k)).join('') : `<p class="empty">${t[3]}</p>`}</section>`; };
+const section = (k, list) => { const t = C.tabs.find(x => x[0] === k); return `<section class="col" data-col="${k}" aria-label="${t[1]}">${C.head ? C.head(k) : ''}${list.length ? list.map(o => C.card(o, k)).join('') : `<p class="empty">${t[3]}</p>`}</section>`; };
 const SAMPLE = '<p class="note">Design sample: stores, prices and people are example values.</p>';
 const signInPage = () => `<div class="login"><span class="logo">swipe<i aria-hidden="true"></i></span><h1 id="h1" class="big" tabindex="-1">${C.name}</h1><p class="body">${C.intro}</p>
   ${NOTICE ? `<p class="risk strong" role="alert" id="notice">${esc(NOTICE)}</p>` : ''}
   <form id="f" novalidate><div class="field"><label for="email">Email</label><input id="email" class="inp" type="email" autocomplete="username" inputmode="email" autocapitalize="off" aria-describedby="emailErr" value="${esc(EMAIL)}"><p class="err" id="emailErr" hidden></p></div>
   <div class="field"><label for="password">Password</label><input id="password" class="inp" type="password" autocomplete="current-password" aria-describedby="passwordErr"><p class="err" id="passwordErr" hidden></p></div>
   <button type="submit" class="btn primary full" id="go">Sign in</button></form></div>${SAMPLE}`;
-const page = () => { const tab = tabNow(), cols = DATA && C.sort(DATA), t = C.tabs.find(x => x[0] === tab), all = board(tab);
-  return `<div class="top"><div><span class="logo">swipe<i aria-hidden="true"></i> ${C.role}</span><h1 id="h1" tabindex="-1">${all ? C.board : t[1]}</h1></div><button type="button" class="btn quiet" id="out">Sign out</button></div>
+const page = () => { const tab = tabNow(), cols = DATA && C.sort(DATA), t = C.tabs.find(x => x[0] === tab);
+  return `<div class="top"><div><span class="logo">swipe<i aria-hidden="true"></i> ${C.role}</span><h1 id="h1" tabindex="-1">${t[1]}</h1></div><button type="button" class="btn quiet" id="out">Sign out</button></div>
   <p class="who">${esc(AUTH.name)} · ${esc(AUTH.email)}</p>${OFF ? `<p class="offline" role="status">${esc(OFF)}</p>` : ''}
-  ${cols ? `<div class="cols${all ? ' board' : ''}">${(all ? C.tabs.map(x => x[0]).filter(k => k !== 'history') : [tab]).map(k => section(k, cols[k])).join('')}</div>` : `<p class="empty">${C.loading || 'Loading orders'}</p>`}
+  ${cols ? `<div class="cols">${section(tab, cols[tab])}</div>` : `<p class="empty">${C.loading || 'Loading orders'}</p>`}
   ${SAMPLE}`; };
-const nav = () => { const tab = tabNow(), cols = DATA && C.sort(DATA), many = wide.matches && !C.single, all = many ? [[C.tabs[0][0], C.board, C.tabs[0][2]], C.tabs.at(-1)] : C.tabs;
-  return all.map(([k, l, i]) => { const n = !cols ? 0 : C.count ? C.count(k, cols) : !many && k !== 'history' ? cols[k].length : 0; return `<button type="button" data-tab="${k}"${k === tab || (many && k !== 'history' && tab !== 'history') ? ' aria-current="page"' : ''}>${ico(i)}<span>${l}${n ? `<span class="cnt">${n}</span>` : ''}</span></button>`; }).join(''); };
+const nav = () => { const tab = tabNow(), cols = DATA && C.sort(DATA);
+  return C.tabs.map(([k, l, i]) => { const n = !cols ? 0 : C.count ? C.count(k, cols) : k !== 'history' ? cols[k].length : 0; return `<button type="button" data-tab="${k}"${k === tab ? ' aria-current="page"' : ''}>${ico(i)}<span>${l}${n ? `<span class="cnt">${n}</span>` : ''}</span></button>`; }).join(''); };
 let drawn = null, drawnNav = null, press = false, missed = false;
 /** Draws only when the page would look different. An answer that lands while a finger is down waits, so the tap is not lost. */
 function paint(force) {
@@ -175,7 +172,6 @@ document.addEventListener('click', e => { const b = e.target.closest('button'); 
   if (BUSY.has(d.ref)) return;
   const o = DATA && DATA.flat().find(x => x.ref === d.ref); if (o) (C.ask[d.step] || (() => act(o.ref, d.step)))(o, d); });
 addEventListener('hashchange', () => { closeSheet(); paint(true); scrollTo(0, 0); $('h1').focus({preventScroll:true}); });
-wide.addEventListener('change', () => paint(true));
 setInterval(() => { if (!document.hidden) clock(); }, 10000);
 const start = config => { C = config; AUTH = readAuth(); paint(true); ask(); if (AUTH && !asking) plan(); };
 /* swipe admin: applications, who owns which store, who has a role, and what was done. Of orders it only gets counts. */
@@ -196,7 +192,7 @@ const storeCard = s => `<article class="card order" data-order="${esc(s.ref)}"><
   <p class="sub">${s.ownerId ? `${esc(s.owner)} · ${esc(s.ownerEmail)}` : 'No owner'}</p>
   ${!s.ownerId && s.waiting ? `<p class="risk strong">${pl(+s.waiting, 'order')} waiting and nobody can accept ${+s.waiting === 1 ? 'it' : 'them'}.</p>` : ''}
   ${kv([['Waiting for an answer', +s.waiting || 0], ['Open orders', +s.open || 0]])}
-  <div class="acts">${s.ownerId ? btn(s, 'remove', 'Remove owner', 'secondary', true) + btn(s, 'assign', 'Change owner', 'secondary', true) : btn(s, 'assign', 'Assign owner', 'primary', true)}</div></article>`;
+  <div class="acts">${s.ownerId ? btn(s, 'remove', 'Remove<span class="vh"> owner</span>', 'secondary', true) + btn(s, 'assign', 'Change<span class="vh"> owner</span>', 'secondary', true) : btn(s, 'assign', 'Assign owner', 'primary', true)}</div></article>`;
 const personCard = p => `<article class="card order" data-order="${esc(p.ref)}"><header><b>${esc(p.name)}</b>${tag(KIND[p.role] || esc(p.role))}</header>
   <p class="sub">${esc(p.email)}</p>
   ${p.role === 'seller' ? kv([['Stores', p.stores ? esc(p.stores) : 'None']]) : p.role === 'courier' ? kv([['Packages with them', +p.packages || 0]]) : ''}
@@ -254,7 +250,7 @@ start({role:'admin', a:'an', gone:'', name:'Admin panel', title:'swipe admin', k
   path:step => API_ + (step === 'approve' || step === 'reject' ? 'applications' : step === 'revoke' ? 'people' : 'stores'),
   more:async (token, ctrl) => { const q = Q, r = q ? await req('POST', API_ + 'people/search', {body:{email:q}, token, ctrl}) : []; r.for = q; return r; },
   reset:() => { Q = ''; },
-  intro:'Sign in to answer applications and look after stores and roles.', hidden:0, single:true,
+  intro:'Sign in to answer applications and look after stores and roles.', hidden:0,
   tabs:[['applications', 'Applications', I.doc, 'No applications are waiting.'], ['stores', 'Stores', I.shop, 'No stores.'], ['people', 'People', I.people, ''], ['log', 'Log', I.list, 'Nothing was done yet.']],
   sort:([applications, stores, people, log, found]) => ({applications, stores, people:Q ? found && found.for === Q ? found : [] : people, log}),
   // Stores: how many without an owner have orders nobody can accept

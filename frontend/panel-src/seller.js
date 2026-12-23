@@ -30,7 +30,7 @@ const askReject = o => { openSheet(`<h2 id="sheetT">Reject this order?</h2><p cl
 const askOut = (o, d) => { const l = o.lines.find(x => x.k === d.line); if (!l) return;
   confirmStep(o, 'out-of-stock', 'Out of stock?', `${+l.qty || 0} × ${esc(l.name)} is taken out of ${esc(o.id)}. ${o.pay === 'door' ? 'The customer pays that much less at the door.' : 'The customer gets the money for it back.'} This can not be undone.`, 'Yes, out of stock', {line:l.k}, l.k); };
 
-start({role:'seller', name:'Seller panel', title:'swipe seller', key:'swipe.seller.auth', api:'/api/seller/orders', paths:['/api/seller/orders'], board:'Orders',
+start({role:'seller', name:'Seller panel', title:'swipe seller', key:'swipe.seller.auth', api:'/api/seller/orders', paths:['/api/seller/orders'],
   intro:'Sign in to see and answer the orders of your stores.',
   hidden:30000, // a new order must show in the tab's title while the seller is on another tab
   waiting:([all]) => all.filter(o => o.status === 'placed').length,

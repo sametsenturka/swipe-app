@@ -19,7 +19,7 @@ const askUndelivered = o => { let why = null;
     b.setAttribute('aria-disabled', 'true'); const e = await act(o.ref, 'undelivered', {reason:why}); if (!b.isConnected) return; if (e && e.status === 0) b.removeAttribute('aria-disabled'); else closeSheet(); }); };
 const over = o => o.status === 'delivered' || o.status === 'undelivered';
 
-start({role:'courier', name:'Courier panel', title:'swipe courier', key:'swipe.courier.auth', api:'/api/courier/orders', paths:['/api/courier/orders', '/api/courier/orders/available'], board:'Packages',
+start({role:'courier', name:'Courier panel', title:'swipe courier', key:'swipe.courier.auth', api:'/api/courier/orders', paths:['/api/courier/orders', '/api/courier/orders/available'],
   intro:'Sign in to take packages and deliver them.', hidden:0,
   tabs:[['available', 'Available', I.box, 'No packages to take right now.'], ['mine', 'Mine', I.truck, 'You have no packages.'], ['history', 'History', I.list, 'No past deliveries.']],
   sort:([own, free]) => ({available:free.filter(f => !own.some(o => o.ref === f.ref)), mine:own.filter(o => !over(o)).reverse(), history:own.filter(over)}),

@@ -396,19 +396,38 @@ test("PN14 signing out of a panel leaves the other sessions alone", async ({ con
   await expect(courier.locator("#notice")).toHaveText("Your session has ended. Sign in again.", soon);
 });
 
-test("PN15 on a computer the open lists stand side by side; on a phone nothing scrolls sideways", async ({ browser, page }) => {
+test("PN15 on a computer the panels keep the 440px phone frame, one list at a time and the tabs at the bottom; nothing scrolls sideways", async ({ browser, page }) => {
   const o = await place(page, { note: "n".repeat(200) });
   const big = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+  /** What is drawn outside the centred frame. */
+  const outside = () => big.evaluate(() => [...document.querySelectorAll<HTMLElement>(".app, .app *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && (r.left < (innerWidth - 440) / 2 - 1 || r.right > (innerWidth + 440) / 2 + 1); }).map((e) => e.className + " " + e.textContent!.trim().slice(0, 30)));
+  const inFrame = async (tabs: string[]) => {
+    for (const t of tabs) {
+      await big.locator(`[data-tab="${t}"]`).click();
+      await expect(big.locator(`[data-tab="${t}"]`)).toHaveAttribute("aria-current", "page");
+      await expect(big.locator("[data-col]")).toHaveCount(1);
+      await expect(big.locator(`[data-col="${t}"]`)).toBeVisible();
+      expect(await outside(), t).toEqual([]);
+      const bar = (await big.locator("#tabbar").boundingBox())!;
+      expect([bar.x, bar.width, bar.y + bar.height], t).toEqual([420, 440, 900]);
+    }
+  };
   await signIn(big, "seller");
-  await expect(big.locator(".board .col")).toHaveCount(3);
-  const xs = await big.locator(".board .col").evaluateAll((e) => e.map((x) => x.getBoundingClientRect().left));
-  expect(xs[0] < xs[1] && xs[1] < xs[2]).toBeTruthy();
+  await inFrame(["new", "preparing", "ready", "history"]);
+  await big.locator('[data-tab="new"]').click();
+  await step(big, o.ref, "reject").click(); // the sheet comes from the bottom, in the frame
+  await expect.poll(async () => { const b = (await big.locator("#sheet").boundingBox())!; return [b.x, b.width, Math.round(b.y + b.height)]; }).toEqual([420, 440, 900]);
+  await big.keyboard.press("Escape");
   await step(big, o.ref, "accept").click();
+  await big.locator('[data-tab="preparing"]').click();
   await expect(big.locator('[data-col="preparing"]').locator(`[data-order="${o.ref}"]`)).toBeVisible();
   for (const width of [360, 390, 768, 899, 900, 1024]) {
     await big.setViewportSize({ width, height: 800 });
     await big.waitForTimeout(100);
     expect(await big.evaluate(() => document.documentElement.scrollWidth), String(width)).toBeLessThanOrEqual(width);
   }
+  await big.setViewportSize({ width: 1280, height: 900 });
+  await signIn(big, "courier1");
+  await inFrame(["available", "mine", "history"]);
   await big.context().close();
 });

@@ -300,6 +300,8 @@ test("AD8 a typed email survives a new list; nothing scrolls sideways", async ({
       await admin.setViewportSize({ width, height: 800 });
       await admin.waitForTimeout(80);
       expect(await admin.evaluate(() => document.documentElement.scrollWidth), t + " " + width).toBeLessThanOrEqual(width);
+      const bar = (await admin.locator("#tabbar").boundingBox())!, col = (await admin.locator("[data-col]").boundingBox())!;
+      expect([bar.width, bar.y + bar.height, col.width <= 440], t + " " + width).toEqual([Math.min(width, 440), 800, true]);
     }
   }
 });

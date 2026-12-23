@@ -27,7 +27,7 @@ addStore({id:'w-sirma', svc:'water', n:'Sırma dealer, Acıbadem', mono:'Sı', c
 let WS = 'price';
 R.water = () => { const L = Object.values(STORES).filter(s => s.svc === 'water'); const c19 = s => storeItems(s.id).find(i => i.carboy).price;
   L.sort({price:(a, b) => c19(a) - c19(b), ph:(a, b) => b.ph - a.ph, time:(a, b) => a.eta[0] - b.eta[0], rating:(a, b) => b.rating - a.rating}[WS]);
-  return bar('Water') + `<div class="pad"><div style="margin-top:12px">${addrBtn()}</div>
+  return bar('Water', basketBtn()) + `<div class="pad"><div style="margin-top:12px">${addrBtn()}</div>
   ${S.waterSub ? `<button type="button" class="card" data-go="wsub" style="margin-top:12px"><small>Subscription</small><b>${S.waterSub.q} × ${esc(ITEMS[S.waterSub.item].n)}</b><small class="d">Every ${S.waterSub.every === 7 ? 'week' : S.waterSub.every + ' days'} on ${S.waterSub.day} · next ${dayLabel(2)}</small></button>` :
     `<button type="button" class="card" data-go="wsub" style="margin-top:12px"><small>Never run out</small><b>Set up a water subscription</b><small class="d">Choose a day; we bring water and take empties every week or two. Skip or pause any time.</small></button>`}
   <div class="sh"><h2>Compare 19 L carboys</h2></div>

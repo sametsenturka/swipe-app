@@ -45,6 +45,8 @@ Pattern tests (tab bar, sheet, carousel, toast, address picker, crypto risk line
 
 `tests/flow-market-orders.spec.ts` (MK1–MK6) walks a market basket of two sellers: one payment, a package and a status per seller, a rejection that leaves the other package alone, the shared SWIPE50, cancelling one package, returns and help. Same server and `SERVICES_URL` as above; it also uses `seller2@example.com`.
 
+`tests/flow-basket.spec.ts` (BK1–BK10) checks the basket button at the top right of the services app (number, 99+, live update, which basket opens, screen reader, both themes, 320 and 360px) and the small fixes of `docs/POLISH.md`. Same server and `SERVICES_URL` as above.
+
 `tests/flow-admin.spec.ts` (AD1–AD8) walks applying on `/account/` and the admin panel: approve with a store, reject with a reason, owners with a warning for open orders, a role taken back (the open panel closes, the person applies again), a courier with a package, two admins at once, who gets in, escaping, layout. Same server and `SERVICES_URL` as above; it uses `admin@example.com` and the restaurants that `DevPeople` gives to nobody.
 
 `tests/flow-services.spec.ts` (SV1–SV14) walks swipe services: food options, checkout, tip, cancel refund, dietary filter, express minimum, replacements and age check, photo list, market variants, per-seller shipping, instalments, price alert, ride PIN and safety, cash only for taxis, water subscription, flower recipient checks, help refund, one search, activity. Target: `SERVICES_URL` or `../01-prototypes/swipe-services.html`. For the standards suite add `?demo=full` to seed baskets and orders in every state (`F-100201` live food order, `R-100300` live ride), and `&theme=dark` for the dark theme.
@@ -110,3 +112,19 @@ Changed: FS13 checked the timer with a market order. Market has a real status no
 ## Admin panel (23 Dec 2026)
 
 Against a local server (`dev` profile, database `swipe_test`): 125 of 125 flow tests passed (117 from before, 8 new). Standards suite on the signed-in account page, the admin sign-in and the four admin screens: everything applicable passes except L2 on the signed-in admin screens (wider than 440px on purpose, like the other panels).
+
+## Backend tests and the browser tests share `swipe_test` (23 Dec 2026)
+
+`DevPeopleTest` ends with `seller@example.com` as a customer and stores without an owner. A dev server started on that database kept them so, and 54 of the then 125 browser tests failed. Now `LeaveNothingBehind` (in `backend/src/test`) empties the database when the backend tests are over. The next start of the server builds the tables and makes the dev accounts again.
+
+- It only empties a database that is called exactly `swipe_test` and runs on this machine; `LeaveNothingBehindTest` checks that. It is test code with the `test` profile, so the app's jar does not contain it, and it never runs on the live site or on `swipe`.
+- Order: backend tests, then start (or restart) the dev server on `swipe_test`, then the browser tests. A server that was already running on `swipe_test` has lost its tables and needs a restart. The backend tests always emptied this database at their start; they now do it at the end too.
+- Tests that are stopped halfway (`kill -9`) do not clean up. Run the backend tests once more.
+
+## Phone frame for the panels, basket button (23 Dec 2026)
+
+Against a local server (`dev` profile, database `swipe_test`), started right after the backend tests with nothing put right by hand: 136 of 136 flow tests passed (125 from before, 11 new). Backend: 147 of 147.
+
+Standards suite on 16 screens (the three signed-in panels and their sign-in, the account page, nine services screens, the dark home, an address that leads nowhere): everything applicable passes. **L2 now passes on the panels too**: they keep the 440px frame on a computer, so the exception named in the entries above no longer exists. C4 fails on the screen for an address that leads nowhere; it has no values to label.
+
+Changed: PN15 checked the wide layout, which is gone. It now checks the 440px frame, one list at a time and the tabs at the bottom, and still that nothing scrolls sideways. AD8 checks the frame as well.

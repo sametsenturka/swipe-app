@@ -92,9 +92,9 @@ after.rplaces = () => { $('nplGo').addEventListener('click', () => { const v = $
 on('pdel', i => { S.places.splice(+i, 1); save(); rerender(); });
 /* rating a ride: add tip on the rating screen */
 const _rate = R.rate;
-R.rate = id => { const o = S.orders.find(x => x.id === id); const html = _rate(id); if (o.svc !== 'ride') return html;
+R.rate = id => { const o = S.orders.find(x => x.id === id); const html = _rate(id); if (o?.svc !== 'ride') return html;
   return html.replace('<div class="field" style="margin-top:16px"><label for="rTxt">', `<div class="sh"><h2>Tip ${esc(o.extra.driver.n)}</h2></div><div class="chips" role="group" aria-label="Tip">${[0, 20, 40, 60].map(v => `<button type="button" class="chip" data-rtip="${v}" aria-pressed="${(RT.tip || 0) === v}">${v ? tl0(v) : 'No tip'}</button>`).join('')}</div><div class="field" style="margin-top:16px"><label for="rTxt">`); };
 on('rtip', v => { RT.tip = +v; rerender(); });
 const _afterRate = after.rate;
-after.rate = id => { _afterRate(id); const o = S.orders.find(x => x.id === id); if (o.svc !== 'ride') return;
+after.rate = id => { _afterRate(id); const o = S.orders.find(x => x.id === id); if (o?.svc !== 'ride') return;
   $('rateGo').addEventListener('click', async () => { const t = (o.rated && o.rated.tip) || 0; if (t && !o.tip) { if (!(await API.cmd('/api/services/rides/' + o.id + '/change', {tip:t}, showErr, {softMissing:true}))) return; o.tip = t; if (o.pay === 'balance') S.balance -= t; save(); } }); };

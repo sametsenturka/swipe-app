@@ -16,7 +16,7 @@ const storeCard = s => `<article class="card order" data-order="${esc(s.ref)}"><
   <p class="sub">${s.ownerId ? `${esc(s.owner)} · ${esc(s.ownerEmail)}` : 'No owner'}</p>
   ${!s.ownerId && s.waiting ? `<p class="risk strong">${pl(+s.waiting, 'order')} waiting and nobody can accept ${+s.waiting === 1 ? 'it' : 'them'}.</p>` : ''}
   ${kv([['Waiting for an answer', +s.waiting || 0], ['Open orders', +s.open || 0]])}
-  <div class="acts">${s.ownerId ? btn(s, 'remove', 'Remove owner', 'secondary', true) + btn(s, 'assign', 'Change owner', 'secondary', true) : btn(s, 'assign', 'Assign owner', 'primary', true)}</div></article>`;
+  <div class="acts">${s.ownerId ? btn(s, 'remove', 'Remove<span class="vh"> owner</span>', 'secondary', true) + btn(s, 'assign', 'Change<span class="vh"> owner</span>', 'secondary', true) : btn(s, 'assign', 'Assign owner', 'primary', true)}</div></article>`;
 const personCard = p => `<article class="card order" data-order="${esc(p.ref)}"><header><b>${esc(p.name)}</b>${tag(KIND[p.role] || esc(p.role))}</header>
   <p class="sub">${esc(p.email)}</p>
   ${p.role === 'seller' ? kv([['Stores', p.stores ? esc(p.stores) : 'None']]) : p.role === 'courier' ? kv([['Packages with them', +p.packages || 0]]) : ''}
@@ -74,7 +74,7 @@ start({role:'admin', a:'an', gone:'', name:'Admin panel', title:'swipe admin', k
   path:step => API_ + (step === 'approve' || step === 'reject' ? 'applications' : step === 'revoke' ? 'people' : 'stores'),
   more:async (token, ctrl) => { const q = Q, r = q ? await req('POST', API_ + 'people/search', {body:{email:q}, token, ctrl}) : []; r.for = q; return r; },
   reset:() => { Q = ''; },
-  intro:'Sign in to answer applications and look after stores and roles.', hidden:0, single:true,
+  intro:'Sign in to answer applications and look after stores and roles.', hidden:0,
   tabs:[['applications', 'Applications', I.doc, 'No applications are waiting.'], ['stores', 'Stores', I.shop, 'No stores.'], ['people', 'People', I.people, ''], ['log', 'Log', I.list, 'Nothing was done yet.']],
   sort:([applications, stores, people, log, found]) => ({applications, stores, people:Q ? found && found.for === Q ? found : [] : people, log}),
   // Stores: how many without an owner have orders nobody can accept

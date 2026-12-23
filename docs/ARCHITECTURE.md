@@ -99,7 +99,9 @@ To try it locally, start with `SPRING_PROFILES_ACTIVE=dev`: `DevPeople` makes `s
 
 The customer reads it from `GET /api/services/orders` (all) and `GET /api/services/orders/{id}` (one), which for these five also give `reason` (why it was rejected, or the code of why it was not delivered), `courier` (first name only), `deliveredAt`, `refunded`, `out` (items taken out, with the money), `empties`, for flowers `address` and for market `group` and `seller`. The web app keeps that answer with the order as `srv`, and Activity, the tracking page and both home pages show it (`orders.js` in `services-src`, `swipe-home.html`; what they and the panels must say the same is in `web/js/orders.js`). It asks every 4 seconds on the tracking page and every 15 on the others while such an order is open: one request at a time, not while hidden, and it saves and repaints only when something changed. Orders the server does not know (`?demo=full`) and rides are still timed in the page. Each market package is an order of its own there too; its page lists the others of the basket and follows them as well. `reason` and `courier` are written by other people, so they always go through `esc()`. The first time either page hears of a rejected or undelivered order it adds one note to the inbox (id `rej-<order>` or `und-<order>`, so it can not repeat; for market it names the seller and says what happens to the other packages) and the home cards show it for two minutes.
 
-`frontend/build.sh` cuts the SwipeFinance kit out of `core.js` by line number (1–39 and 96–158): do not add or remove lines before line 158 there.
+`frontend/build.sh` cuts the SwipeFinance kit out of `core.js` by line number (1–39 and 96–158): do not add or remove lines before line 158 there. `shell.html` is SwipeFinance's too, so styles for only the services app and the account page are in `services-src/services.css`.
+
+**Basket button.** `basketBtn(store)` in `core.js` stands at the top right of the services home, food, express, market, water, flowers and store pages. The badge counts what is in all baskets together ("99+" above 99, none at 0). On the page of a store it opens that store's basket; elsewhere, or when that one is empty and another is not, the only full basket or a list to choose from.
 
 Errors come back as RFC 9457 problems with `field` and a sentence; the page shows them under that field, the same way as its own checks.
 
@@ -112,7 +114,7 @@ Errors come back as RFC 9457 problems with `field` and a sentence; the page show
 - **Drawing.** Only when the page would look different; the time since the order is filled in separately. The reason for a rejection is typed in a sheet outside the list, and kept as a draft per order until it is sent or the page is left.
 - **Buttons.** One action per order at a time, with an `Idempotency-Key`. A running question is dropped first, so an older answer can not undo the step. A second tap at the same place within 0.6 s is ignored, as the next card may have moved up there. After any error, 409 included, the message shows and the list is asked for again. "Delivered", "Out of stock", "Not delivered" (with a reason) and, for pickup, "Handed over" ask once more; the other steps are one tap.
 - **Text.** Names, notes, addresses, options, store names and `scheduled` go through `esc()`; toasts use `textContent`.
-- **Layout.** From 900px the open lists stand side by side, wider than the 440px frame. The design-system test L2 therefore does not apply to these pages. The admin's lists are shown one at a time, also on a computer.
+- **Layout.** The same 440px phone frame as the customer's apps, also on a computer: one list at a time, the tabs at the bottom.
 
 ## Admin panel
 

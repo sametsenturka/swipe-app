@@ -37,7 +37,7 @@ addStore({id:'b-pizza', svc:'food', n:'Forno Napoli', mono:'FN', cuisine:'Pizza 
   {id:'f31', sec:'Pizza', n:'Diavola', d:'Tomato, mozzarella, spicy beef salami', price:420, opts:[{n:'Size', req:1, def:'32 cm', c:[['32 cm', 0], ['40 cm', 120]]}]},
   {id:'f32', sec:'Pasta', n:'Cacio e pepe', d:'Tonnarelli, pecorino, black pepper', price:330, tags:['Vegetarian']},
   {id:'f33', sec:'Desserts', n:'Tiramisu', d:'Mascarpone, espresso, cocoa', price:190, tags:['Vegetarian']}]});
-addStore({id:'b-sushi', svc:'food', n:'Kaito Sushi', mono:'KS', cuisine:'Sushi · Japanese', area:'Acıbadem', addr:'Acıbadem Caddesi 51, Kadıköy', rating:4.4, reviews:980, eta:[35, 50], fee:45, min:400, price:3, diet:[], closed:'today at 12:00', items:[
+addStore({id:'b-sushi', svc:'food', n:'Kaito Sushi', mono:'KS', cuisine:'Sushi · Japanese', area:'Acıbadem', addr:'Acıbadem Caddesi 51, Kadıköy', rating:4.4, reviews:980, eta:[35, 50], fee:45, min:400, price:3, diet:[], closed:true, items:[
   {id:'f40', sec:'Rolls', n:'Salmon avocado roll', d:'8 pieces', price:420}, {id:'f41', sec:'Rolls', n:'Vegetable roll', d:'8 pieces, cucumber, avocado, carrot', price:290, tags:['Vegan']},
   {id:'f42', sec:'Sets', n:'Sushi set for two', d:'24 pieces, miso soup ×2', price:1250}]});
 addStore({id:'b-cafe', svc:'food', n:'Moda Kahve', mono:'MK', cuisine:'Coffee · Breakfast', area:'Moda', addr:'Şair Nefi Sokak 3, Kadıköy', rating:4.9, reviews:742, eta:[10, 20], fee:19, min:100, price:1, diet:['vegetarian'], pickup:false, items:[
@@ -54,13 +54,13 @@ const foodList = () => { let L = Object.values(STORES).filter(s => s.svc === 'fo
   if (FF.free) L = L.filter(s => s.fee === 0 || S.plus); if (FF.top) L = L.filter(s => s.rating >= 4.5); if (FF.fast) L = L.filter(s => s.eta[1] <= 30); if (FF.offers) L = L.filter(s => s.offer);
   const k = {rec:s => -(s.rating * 100 - s.eta[0]), rating:s => -s.rating, time:s => s.eta[0], fee:s => s.fee}[FF.sort]; L.sort((a, b) => (a.closed ? 1 : 0) - (b.closed ? 1 : 0) || k(a) - k(b)); return L; };
 R.food = () => { const L = foodList(); const nf = [FF.free, FF.top, FF.fast, FF.offers].filter(Boolean).length + FF.diet.length;
-  return bar('Food', `<button class="ic" type="button" data-go="search" aria-label="Search food">${ico(I.search)}</button>`) + `<div class="pad"><div style="margin-top:12px">${addrBtn()}</div>
+  return bar('Food', `<button class="ic" type="button" data-go="search" aria-label="Search food">${ico(I.search)}</button>${basketBtn()}`) + `<div class="pad"><div style="margin-top:12px">${addrBtn()}</div>
   <button type="button" class="card" data-go="whattoeat" style="margin-top:12px"><small>Not sure? · generated suggestion</small><b>What should I eat?</b><small class="d">Three picks from your past orders and today's top-rated dishes nearby.</small></button>
   <div class="chips" role="group" aria-label="Cuisine" style="margin-top:16px">${CUISINES.map(c => `<button type="button" class="chip" data-cui="${c}" aria-pressed="${FF.cui === c}">${c}</button>`).join('')}</div>
   <div class="chips" role="group" aria-label="Quick filters" style="margin-top:8px"><button type="button" class="chip" data-sheet="ffilter" aria-haspopup="dialog">${ico(I.filter)}<span class="vh">All filters</span> Filters${nf ? `<span class="cnt">${nf}</span>` : ''}</button>
   ${[['free', 'Free delivery'], ['top', 'Rated 4.5+'], ['fast', 'Under 30 min'], ['offers', 'Offers']].map(([k, l]) => `<button type="button" class="chip" data-ff="${k}" aria-pressed="${FF[k]}">${l}</button>`).join('')}</div>
   <div class="sh"><h2>${L.length ? pl(L.length, 'restaurant') : 'No restaurants'}</h2><label class="vh" for="fSort">Sort by</label><span class="selw" style="width:190px"><select id="fSort" class="inp" style="min-height:44px">${[['rec', 'Recommended'], ['rating', 'Rating'], ['time', 'Delivery time'], ['fee', 'Delivery fee']].map(([k, l]) => `<option value="${k}"${FF.sort === k ? ' selected' : ''}>${l}</option>`).join('')}</select></span></div>
-  <div class="list">${L.map(storeRow).join('') || '<p class="empty">Nothing matches these filters. <button type="button" class="btn quiet" data-ffreset style="min-height:44px;margin-left:6px">Clear filters</button></p>'}</div></div>${note()}`; };
+  <div class="list">${L.map(storeLine).join('') || '<p class="empty">Nothing matches these filters. <button type="button" class="btn quiet" data-ffreset style="min-height:44px;margin-left:6px">Clear filters</button></p>'}</div></div>${note()}`; };
 after.food = () => { $('fSort').addEventListener('change', e => { FF.sort = e.target.value; rerender(); }); };
 on('cui', v => { FF.cui = v; rerender(); });
 on('ff', k => { FF[k] = !FF[k]; rerender(); });
@@ -72,18 +72,18 @@ on('fdiet', (k, t) => { const i = FF.diet.indexOf(k); i < 0 ? FF.diet.push(k) : 
 on('fapply', () => { closeSheet(); rerender(); });
 
 /* group order (Uber Eats / DoorDash) */
-R.group = id => { const st = STORES[id]; if (!GROUP || GROUP.store !== id) GROUP = {store:id, people:[{n:'You', items:cartCount(id)}, {n:'Elif', items:2, sum:575}, {n:'Can', items:1, sum:385}], limit:0, deadline:'19:30'};
+R.group = id => { const st = STORES[id]; if (!st) return notFound('Group order', 'This store is not available.'); if (!GROUP || GROUP.store !== id) GROUP = {store:id, people:[{n:'You', items:cartCount(id)}, {n:'Elif', items:2, sum:575}, {n:'Can', items:1, sum:385}], limit:0, deadline:'19:30'};
   return bar('Group order') + `<div class="pad"><h2 class="h">${esc(st.n)}</h2><p class="body">Everyone adds their own food to one basket. You pay and place the order.</p>
   <div class="card"><small>Invite link</small><b style="word-break:break-all">swipe.app/g/${id.slice(2)}-7Q4</b><button type="button" class="btn secondary full" data-msg="Link copied" style="margin-top:8px">Copy link</button></div>
   <div class="sh"><h2>People</h2></div><div class="list">${GROUP.people.map(p => `<div class="row"><span class="tk" aria-hidden="true">${p.n[0]}</span><span class="main"><b>${p.n}</b><small>${p.n === 'You' ? pl(cartCount(id), 'item') + ' · ' + tl(cartSub(id)) : pl(p.items, 'item') + ' · ' + tl(p.sum) + ' · ready'}</small></span></div>`).join('')}</div>
   <div class="field" style="margin-top:16px"><label for="gLim">Spending limit per person (optional)</label><input id="gLim" class="inp" inputmode="numeric" placeholder="No limit" value="${GROUP.limit || ''}"></div>
   <div class="field"><label for="gDl">Order by</label><span class="selw"><select id="gDl" class="inp">${['19:00', '19:30', '20:00', '20:30', '21:00'].map(t => `<option${GROUP.deadline === t ? ' selected' : ''}>${t}</option>`).join('')}</select></span></div>
   <p class="body">Each person can pay you back through SwipeFinance after the order.</p></div>${note()}
-  <div class="dock"><button type="button" class="btn secondary" data-go="store/${id}">Add my items</button><button type="button" class="btn primary" data-gplace="${id}">Review group basket</button></div>`; };
+  <div class="dock"><button type="button" class="btn secondary" data-go="store/${id}">Add my items</button><button type="button" class="btn primary" data-gplace="${id}">Review<span class="vh"> group</span> basket</button></div>`; };
 on('gplace', id => { GROUP.people.filter(p => p.n !== 'You').forEach((p, i) => addLine(p.n === 'Elif' ? (STORES[id].svc === 'food' ? storeItems(id)[1].id : storeItems(id)[0].id) : storeItems(id)[0].id, 1, {}, 'For ' + p.n)); GROUP.people.forEach(p => { if (p.n !== 'You') p.items = 0; }); say('Everyone’s items are in the basket'); go('cart/' + id); });
 
 /* AI suggestion (Getir "Ne Yesem") — labelled as generated */
 R.whattoeat = () => { const picks = [['f52', 'You often order breakfast on Saturdays.'], ['f20', 'Top-rated vegan dish within 25 minutes.'], ['f10', 'Most reordered dish near you this week.']];
-  return bar('What should I eat?') + `<div class="pad"><div class="ai" style="margin-top:16px"><small class="mute" style="font-size:12px">Generated suggestion · can be wrong · not health advice</small>
+  return bar('What should I eat?', basketBtn()) + `<div class="pad"><div class="ai" style="margin-top:16px"><small class="mute" style="font-size:12px">Generated suggestion · can be wrong · not health advice</small>
   <ul>${picks.map(([id, why]) => `<li><b>${esc(ITEMS[id].n)}</b> from ${esc(STORES[ITEMS[id].store].n)}. ${why}</li>`).join('')}</ul><p class="src">Based on your orders in swipe and public ratings. Turn this off in Account › Privacy.</p></div>
   <div class="list" style="margin-top:16px">${picks.map(([id]) => { const it = ITEMS[id]; return `<button type="button" class="row" data-go="store/${it.store}"><span class="tk" aria-hidden="true">${ico(I.food)}</span><span class="main"><b>${esc(it.n)}</b><small>${esc(STORES[it.store].n)} · ${tl(it.price)}</small></span></button>`; }).join('')}</div></div>${note()}`; };

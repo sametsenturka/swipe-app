@@ -35,21 +35,6 @@
 .acts .wait{margin:0;font-size:14px;color:var(--mute)}
 .tabbar .cnt{font-size:11px}
 .tabbar button>span{white-space:nowrap}
-/* On a computer the lists stand side by side and the menu moves to the top: wider than the 440px frame on purpose. */
-@media(min-width:900px){
-.app:has(.tabbar:not([hidden])){max-width:1280px;display:flex;flex-direction:column}
-.app:has(.tabbar:not([hidden])) .toast{bottom:32px}
-.tabbar:not([hidden]){order:-1;position:sticky;top:0;bottom:auto;left:auto;transform:none;max-width:none;border-top:0;border-bottom:1px solid var(--line);padding:4px 14px;display:flex}
-.tabbar button{flex-direction:row;gap:8px;min-height:48px;padding:0 14px;font-size:14px}
-.cols.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:20px;align-items:start}
-.cols:not(.board) .col{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 20px;align-items:start}
-.cols:not(.board) .empty{grid-column:1/-1}
-.cols .sh{margin-top:12px;justify-content:flex-start}
-.sheet{bottom:auto;top:50%;border-radius:16px;transform:translate(-50%,100vh)}
-.sheet.on{transform:translate(-50%,-50%)}
-.sheet .grab{display:none}
-.sheet h2:first-of-type{margin-top:12px}
-}
 .lines .out b,.lines .out .q{text-decoration:line-through;color:var(--mute)}
 .lines .btn.small{display:block;min-height:44px;padding:0 14px;font-size:14px;margin-top:6px}
 .order p.lnote{margin:0 0 12px}
@@ -63,4 +48,3 @@
 .head .found{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;justify-content:space-between;overflow-wrap:anywhere}
 .head .found .body{margin:0}
 .sheet select.inp{appearance:auto;-webkit-appearance:auto}
-@media(min-width:900px){.cols:not(.board) .head{grid-column:1/-1;max-width:560px}}

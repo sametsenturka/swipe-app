@@ -20,6 +20,7 @@ s = re.sub(r'<title>[^<]*</title>', '<title>' + title + '</title>', s)
 s = s.replace('<script>\n/*__JS__*/</script>', '<script src="/js/api.js"></script>\n<script>API.init(' + repr(app) + ')</script>\n<script src="/' + js + '/app.js"></script>')
 assert 'API.init' in s, shell
 if app == 'svc': s = s.replace('<script src="/js/api.js"></script>', '<script src="/js/api.js"></script>\n<script src="/js/orders.js"></script>')
+if app in ('svc', 'account'): s = s.replace('</style>', read('services-src/services.css') + '</style>', 1) # not in shell.html, which SwipeFinance uses too
 if icon: # the app's look, its icon and the launch screen
     s = s.replace('<html lang="en">', '<html lang="en" data-app="' + icon + '">')
     s = s.replace('</title>', '</title>\n<link rel="icon" href="/img/apps/' + icon + '.svg" type="image/svg+xml">\n<link rel="apple-touch-icon" href="/img/apps/' + icon + '.png">\n<meta name="apple-mobile-web-app-title" content="' + title + '">')

@@ -159,9 +159,23 @@ document.addEventListener('click', e => { const t = e.target.closest('button,a')
   for (const [k, fn] of H) if (d[k] != null) { const r = fn(d[k], t, e); if (r !== false) return; } });
 
 /* ───────── shared screens ───────── */
+/* the basket button at the top right: the number is what is in all baskets together. On a page of one store it opens that store's
+   basket. Elsewhere, or when that store's is empty and another is not, it opens the only full one, or a list to choose from. */
+const fullCarts = () => Object.keys(S.carts).filter(id => STORES[id] && cartCount(id));
+const basketBtn = (store='') => { const L = fullCarts(), n = L.reduce((a, id) => a + cartCount(id), 0), sheetNext = !(store && (cartCount(store) || !L.length)) && L.length !== 1;
+  return `<button class="ic bskt" type="button" data-basket="${store}"${sheetNext ? ' aria-haspopup="dialog"' : ''} aria-label="Basket, ${n ? pl(n, 'item') : 'empty'}">${ico(I.express)}${n ? `<em aria-hidden="true">${n > 99 ? '99+' : n}</em>` : ''}</button>`; };
+on('basket', store => { const L = fullCarts(); if (store && (cartCount(store) || !L.length)) return go('cart/' + store); if (L.length === 1) return go('cart/' + L[0]);
+  openSheet(L.length ? `<h2 id="sheetT">Your baskets</h2><p class="body">Each store has a basket of its own.</p><div class="list">${L.map(id => { const st = STORES[id]; return `<button type="button" class="row" data-go="cart/${id}"><span class="tk" aria-hidden="true">${ico(I[st.svc])}</span><span class="main"><b>${esc(st.n)}</b><small>${SVC[st.svc].name} · ${pl(cartCount(id), 'item')}</small></span><span class="val"><b>${tl(cartSub(id))}</b></span></button>`; }).join('')}</div>`
+    : '<h2 id="sheetT">Your baskets</h2><p class="empty">Nothing here yet. What you add in a store shows up here.</p>'); });
+/* an address that leads nowhere: an old link, or an order this account does not have */
+const notFound = (title, text) => bar(title) + `<div class="pad"><p class="empty">${text}</p><button type="button" class="btn secondary full" data-go="home">Back to services</button></div>`;
+const NO_ORDER = 'This order is no longer available.';
+/* storeRow without an opening time, as there is no real one. Not changed in storeRow itself: SwipeFinance is cut from those lines. */
+const storeLine = st => storeRow(st).replace(/ · opens [^<]*/, '');
+
 const SVC_ORDER = ['food', 'express', 'market', 'ride', 'water', 'flowers'];
 R.home = () => { const lo = justFailed() || activeOrders()[0];
-  return `<div class="hdr"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div style="display:flex;align-items:flex-start;gap:8px"><a class="ic" href="/" aria-label="Back to swipe home">${ico(I.back, 2)}</a><div><span class="logo">swipe<i aria-hidden="true"></i></span>${addrBtn()}</div></div><div class="topr">${bellBtn()}</div></div>
+  return `<div class="hdr"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div style="display:flex;align-items:flex-start;gap:8px"><a class="ic" href="/" aria-label="Back to swipe home">${ico(I.back, 2)}</a><div><span class="logo">swipe<i aria-hidden="true"></i></span>${addrBtn()}</div></div><div class="topr">${basketBtn()}${bellBtn()}</div></div>
   <h1 id="h1" tabindex="-1" class="vh">swipe services</h1>
   <button type="button" class="searchbtn" data-go="search">${ico(I.search)}Search food, groceries, products, rides</button>
   ${lo ? liveCard(lo) : ''}
@@ -186,14 +200,14 @@ R.store = id => { const st = STORES[id]; if (!st) return bar('Store') + '<p clas
   return genericStore(st); };
 const genericStore = st => { const cfg = SVC[st.svc]; const items = storeItems(st.id); const secs = [...new Set(items.map(i => i.sec))];
   const fav = S.favs.includes(st.id);
-  return bar(esc(st.n), `<button class="ic" type="button" data-fav="${st.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remove from saved' : 'Save store'}">${ico(I.heart)}</button><button class="ic" type="button" data-msg="Link copied" aria-label="Share">${ico(I.share)}</button>`) +
+  return bar(esc(st.n), `<button class="ic" type="button" data-fav="${st.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remove from saved' : 'Save store'}">${ico(I.heart)}</button><button class="ic" type="button" data-msg="Link copied" aria-label="Share">${ico(I.share)}</button>${basketBtn(st.id)}`) +
   `<div class="shead"><div style="display:flex;gap:14px;align-items:center"><span class="lg" aria-hidden="true">${esc(st.mono || st.n.slice(0, 2))}${API.pic(st.id)}</span><div><h2 class="h" style="margin:0">${esc(st.n)}</h2><p class="body" style="margin:2px 0 0">${esc([st.cuisine, st.area].filter(Boolean).join(' · '))}</p></div></div>
   <div class="facts"><div><small>Rating</small><b>${st.rating ? '★ ' + st.rating.toFixed(1) : 'New'}</b></div><div><small>${st.pickup ? 'Ready in' : 'Delivery'}</small><b>${st.eta[0]}–${st.eta[1]} min</b></div><div><small>Fee</small><b>${st.pickup ? 'None' : fees(st).plusFree || st.fee === 0 ? 'Free' : tl0(st.fee)}</b></div></div>
-  ${st.closed ? `<p class="risk strong">Closed now. Opens ${esc(st.closed)}. You can schedule an order for later.</p>` : ''}
+  ${st.closed ? `<p class="risk strong">Closed now. You can schedule an order for later.</p>` : ''}
   ${cfg.storeExtras ? cfg.storeExtras(st) : ''}
   <div class="chips" role="group" aria-label="Menu sections" style="margin-top:16px">${secs.map(s => `<button type="button" class="chip" data-jump="${esc(s)}">${esc(s)}</button>`).join('')}</div></div>
   <div class="pad">${secs.map(s => `<div class="sh" id="sec-${esc(s).replace(/\W/g, '')}"><h2>${esc(s)}</h2></div>${items.filter(i => i.sec === s).map(itemRow).join('')}`).join('')}
-  <div class="sh"><h2>About</h2></div>${kvl([['Address', esc(st.addr || st.area || '')], ['Hours', esc(st.hours || '10:00–23:00')], st.min ? ['Minimum order', tl0(st.min) + (cfg.smallOrder ? `, or ${tl0(cfg.smallOrder)} small-order fee` : '')] : null, ['Allergens', 'Ask the store about allergens before you order; dishes may contain traces.']])}</div>
+  <div class="sh"><h2>About</h2></div>${kvl([['Address', esc(st.addr || st.area || '')], st.closed && !st.hours ? null : ['Hours', esc(st.hours || '10:00–23:00')], st.min ? ['Minimum order', tl0(st.min) + (cfg.smallOrder ? `, or ${tl0(cfg.smallOrder)} small-order fee` : '')] : null, st.svc === 'food' ? ['Allergens', 'Ask the store about allergens before you order; dishes may contain traces.'] : null])}</div>
   ${note()}${cartDock(st)}`; };
 const itemRow = it => `<div class="item"><button type="button" class="open" data-item="${it.id}" aria-haspopup="dialog"><b>${esc(it.n)}</b>${it.d ? `<small>${esc(it.d)}</small>` : ''}<span>${tl(it.price)}${it.was ? `<span class="vh">, was </span><s class="mute" style="font-weight:400;margin-left:6px">${tl(it.was)}</s>` : ''}</span>${it.pop ? ' <span class="tag">Popular</span>' : ''}${(it.tags || []).map(t => ` <span class="tag">${t}</span>`).join('')}${it.rate ? `<small>Liked by ${it.rate}%</small>` : ''}</button><span class="side">${thumb(it)}${addCtl(it)}</span></div>`;
 const cartDock = st => { const n = cartCount(st.id); if (!n) return ''; const cfg = SVC[st.svc], sub = cartSub(st.id);
@@ -240,15 +254,15 @@ RADIO.lrepl = v => { if (RL) RL.repl = v; save(); closeSheet(); rerender(); };
 on('sw', k => { const path = k.split('.'); let o = S; for (const p of path.slice(0, -1)) o = o[p]; o[path.at(-1)] = !o[path.at(-1)]; save(); rerender(); });
 
 /* basket */
-R.cart = id => { const st = STORES[id]; const cfg = SVC[st.svc]; const c = S.carts[id] || [];
+R.cart = id => { const st = STORES[id]; if (!st) return notFound('Basket', 'This basket is not available.'); const cfg = SVC[st.svc]; const c = S.carts[id] || [];
   if (!c.length) return bar('Basket') + `<div class="pad"><p class="empty">Your basket at ${esc(st.n)} is empty.</p><button type="button" class="btn secondary full" data-go="store/${id}">Back to ${esc(st.n)}</button></div>${note()}`;
   const f = fees(st), tot = f.sub + f.del + f.small + f.service + f.bag + f.dep - f.off;
   return bar('Basket') + `<div class="pad"><h2 class="h">${esc(st.n)}</h2><p class="body">${pl(cartCount(id), 'item')} · ${st.pickup ? 'Pickup' : 'Delivery to ' + (cfg.recipient ? 'the recipient' : esc(ADDR().label))}</p>
   <div class="list">${c.map(l => { const it = ITEMS[l.item]; const o = Object.entries(l.opts || {}).map(([g, v]) => [].concat(v).join(', ')).filter(Boolean).join(' · ');
-    return `<div class="line"><span class="main"><b>${esc(it.n)}</b>${o ? `<small>${esc(o)}</small>` : ''}${l.note ? `<small>Note: ${esc(l.note)}</small>` : ''}${cfg.replacements ? `<button type="button" class="btn quiet" data-lrepl="${esc(l.k)}" data-s="${id}" aria-haspopup="dialog" aria-label="If ${esc(lcf(it.n))} is out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}; change" style="min-height:44px;padding:0 12px;font-size:13px;margin-top:6px">If out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}</button>` : ''}</span><div class="qty"><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="-1" aria-label="Remove one ${esc(lcf(it.n))}">${ico(l.q > 1 ? I.minus : I.x, 2)}</button><output aria-label="${l.q} in basket">${l.q}</output><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="1" aria-label="Add one more ${esc(lcf(it.n))}">${ico(I.plus, 2)}</button></div><span class="pr">${tl(unitPrice(l) * l.q)}</span></div>`; }).join('')}</div>
+    return `<div class="line"><span class="main"><b>${esc(it.n)}</b>${o ? `<small>${esc(o)}</small>` : ''}${l.note ? `<small>Note: ${esc(l.note)}</small>` : ''}</span><div class="qty"><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="-1" aria-label="Remove one ${esc(lcf(it.n))}">${ico(l.q > 1 ? I.minus : I.x, 2)}</button><output aria-label="${l.q} in basket">${l.q}</output><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="1" aria-label="Add one more ${esc(lcf(it.n))}">${ico(I.plus, 2)}</button></div><span class="pr">${tl(unitPrice(l) * l.q)}</span>${cfg.replacements ? `<span class="under"><button type="button" class="btn quiet" data-lrepl="${esc(l.k)}" data-s="${id}" aria-haspopup="dialog" aria-label="If ${esc(lcf(it.n))} is out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}; change" style="min-height:44px;padding:0 12px;font-size:13px">If out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}</button></span>` : ''}</div>`; }).join('')}</div>
   ${cfg.cartExtras ? cfg.cartExtras(st) : ''}
   ${st.min && f.sub < st.min ? `<p class="risk">${cfg.smallOrder ? `Below the ${tl0(st.min)} minimum: a ${tl0(cfg.smallOrder)} small-order fee applies, or add ${tl(st.min - f.sub)} more.` : `The minimum order here is ${tl0(st.min)}. Add ${tl(st.min - f.sub)} more to continue.`}</p>` : ''}
-  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], st.pickup ? ['Pickup', 'Free'] : ['Delivery', f.plusFree ? 'Free with swipe+' : tl(f.del)], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), offRow(st.n, f.off), ['Total', tl(tot), 1]])}${f.offGap ? `<p class="body gain" style="margin-top:8px">Add ${tl(f.offGap)} more for ${st.deal.pct}% off your items.</p>` : ''}
+  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], st.pickup ? ['Pickup', 'Free'] : ['Delivery', f.plusFree ? 'Free with swipe+' : f.del ? tl(f.del) : 'Free'], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), offRow(st.n, f.off), ['Total', tl(tot), 1]])}${f.offGap ? `<p class="body gain" style="margin-top:8px">Add ${tl(f.offGap)} more for ${st.deal.pct}% off your items.</p>` : ''}
   ${!S.plus && cfg.plusFreeOver != null && st.fee ? `<p class="body" style="margin-top:12px">With swipe+ delivery is free on orders over ${tl0(cfg.plusFreeOver)}. <button type="button" class="btn quiet" data-go="plus" style="min-height:44px;padding:0 12px;font-size:14px;margin-left:4px">See swipe+</button></p>` : ''}
   <button type="button" class="btn secondary full" data-go="store/${id}" style="margin-top:12px">Add more items</button></div>${note()}
   <div class="dock"><button type="button" class="btn primary" data-go="checkout/${id}"${st.min && f.sub < st.min && !cfg.smallOrder ? ' disabled aria-describedby="minWhy"' : ''}>Go to checkout</button>${st.min && f.sub < st.min && !cfg.smallOrder ? '<span class="vh" id="minWhy">Minimum order not reached</span>' : ''}</div>`; };
@@ -259,7 +273,7 @@ const depRow = v => v ? ['Bottle deposit', tl(v)] : null;
 
 /* checkout: shared shape, services add their own blocks */
 let CO = {};
-R.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc]; if (!cartCount(id)) { location.replace('#cart/' + id); return ''; }
+R.checkout = id => { const st = STORES[id]; if (!st) return notFound('Checkout', 'This basket is not available.'); const cfg = SVC[st.svc]; if (!cartCount(id)) { location.replace('#cart/' + id); return ''; }
   CO = CO.store === id ? CO : {store:id, when:st.closed ? 'later' : 'now', slot:null, tip:cfg.tips ? cfg.tips[1] : 0, promo:'', promoOk:null, mode:st.pickup ? 'pickup' : 'delivery', dropoff:'door', extra:{}};
   const f = fees(st); const [promo, off] = oneOff(f); const del = CO.mode === 'pickup' ? 0 : f.del;
   const tot = f.sub + del + f.small + f.service + f.bag + f.dep + (CO.tip || 0) - promo - off;
@@ -276,7 +290,7 @@ R.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc]; if (!cartCo
   <div class="sh"><h2>Payment</h2></div><div role="radiogroup" aria-label="Payment">${PAYS().filter(p => p[0] !== 'door' || cfg.payAtDoor).map(([k, l, s]) => radio('pay', k, S.pay, l, s)).join('')}</div>
   <p class="err" id="payErr" hidden></p>
   <div class="field" style="margin-top:8px"><label for="promo">Promo code</label><div style="display:flex;gap:8px"><input id="promo" class="inp" autocomplete="off" autocapitalize="characters" value="${esc(CO.promo)}" aria-describedby="promoErr"><button type="button" class="btn secondary" id="promoGo">Apply</button></div><p class="err" id="promoErr" hidden></p>${CO.promoOk ? `<p class="body gain" style="margin:6px 0 0">${off ? `${esc(st.n)}’s ${st.deal.pct}% offer takes off more, so it is used instead. Your code stays unused for another order.` : `${esc(CO.promoOk.l)} applied`}</p>` : '<span class="hint" style="margin-top:6px">Try SWIPE50 for ₺50 off your first order in this service.</span>'}</div>
-  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], CO.mode === 'pickup' ? null : ['Delivery', f.plusFree ? 'Free with swipe+' : tl(del)], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), CO.tip ? ['Tip', tl(CO.tip)] : null, promo ? ['Promo', '−' + tl(promo)] : null, offRow(st.n, off), ['Total', tl(tot), 1]])}
+  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], CO.mode === 'pickup' ? null : ['Delivery', f.plusFree ? 'Free with swipe+' : del ? tl(del) : 'Free'], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), CO.tip ? ['Tip', tl(CO.tip)] : null, promo ? ['Promo', '−' + tl(promo)] : null, offRow(st.n, off), ['Total', tl(tot), 1]])}
   ${S.pay === 'balance' ? `<p class="body" style="margin-top:8px">You earn ${Math.floor(tot * (S.plus ? 0.05 : 0.02))} points with this order.</p>` : ''}
   ${cfg.legal ? `<p class="body" style="margin-top:8px">${cfg.legal}</p>` : ''}</div>${note()}${dock}`; };
 const defaultSlots = st => { const out = []; for (let d = 0; d < 2; d++) for (const h of [12, 14, 16, 18, 20, 22]) { const past = d === 0 && h <= +hm(NOW()).slice(0, 2) + 1; out.push([d + '-' + h, dayLabel(d) === 'Today' ? 'Today' : 'Tomorrow', `${h}:00–${h + 1}:00`, past]); } return out.map(([v, a, b, dis]) => [v, b, a, dis]); };
@@ -285,7 +299,7 @@ on('when', v => { CO.when = v; if (v === 'now') CO.slot = null; rerender(); });
 on('slot', v => { CO.slot = v; rerender(); });
 on('tip', v => { CO.tip = +v; rerender(); });
 RADIO.drop = v => { CO.dropoff = v; rerender(); };
-after.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc];
+after.checkout = id => { const st = STORES[id]; if (!st) return; const cfg = SVC[st.svc];
   $('promo')?.addEventListener('input', e => { CO.promo = e.target.value.toUpperCase(); });
   $('promoGo')?.addEventListener('click', () => { const v = CO.promo.trim(); if (!v) return showErr('promo', 'Enter a code.'); if (v !== 'SWIPE50') { CO.promoOk = null; return showErr('promo', 'This code is not valid or has expired.'); } if (S.orders.some(o => o.svc === st.svc && o.promo && o.srv?.status !== 'rejected')) return showErr('promo', 'This code is for your first order in this service.'); CO.promoOk = {v:50, l:'₺50 off'}; rerender(); });
   cfg.afterCheckout && cfg.afterCheckout(st);
@@ -319,7 +333,7 @@ R.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return bar(
   ${!done && (!o.sched || o.srv && o.srv.status !== 'placed') ? `<ol class="tl">${(o.srv ? realStages(o) : cfg.stages).map((s, i) => `<li class="${i <= st ? 'done' : ''}"><b>${s[0]}</b><small>${i < st ? 'Done' : i === st ? 'Now' : 'Next'}</small></li>`).join('')}</ol>` : ''}
   ${packCard(o)}${outNote(o)}${cfg.trackExtras ? cfg.trackExtras(o, st) : ''}
   <div class="sh"><h2>${esc(o.title)}</h2></div>${kvl([['Order number', o.id], ...(o.lines || []).map(l => [esc(l.q + ' × ' + ITEMS[l.item].n), tl(unitPrice(l) * l.q)]), o.del ? ['Delivery', tl(o.del)] : null, o.fees ? ['Fees', tl(o.fees)] : null, depRow(o.deposit), o.tip ? ['Tip', tl(o.tip)] : null, o.promo ? ['Promo', '−' + tl(o.promo)] : null, offRow(o.title, o.off), ...outRows(o), ['Paid with', PAYS().find(p => p[0] === o.pay)[1]], ['Total', tl(nowTotal(o)), 1]])}
-  ${done && !orderOff(o) ? `<div class="dock2"><button type="button" class="btn secondary" data-go="help/${o.id}">Report a problem</button>${o.rated ? '' : `<button type="button" class="btn primary" data-go="rate/${o.id}">Rate order</button>`}</div>` : ''}
+  ${done && !orderOff(o) ? `<div class="dock2"><button type="button" class="btn secondary" data-go="help/${o.id}">Report<span class="vh"> a problem</span></button>${o.rated ? '' : `<button type="button" class="btn primary" data-go="rate/${o.id}">Rate order</button>`}</div>` : ''}
   ${(o.srv ? o.srv.status === 'placed' : !done && (st === 0 || o.sched)) ? `<button type="button" class="btn secondary full" id="cancelBtn" aria-haspopup="dialog" style="margin-top:16px">Cancel order</button>` : ''}
   ${done && o.lines ? `<button type="button" class="btn quiet full" data-reorder="${o.id}" style="margin-top:8px">Order again</button>` : ''}</div>${note()}`; };
 after.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return; if (SVC[o.svc].trackView) return SVC[o.svc].afterTrack(o); let last = orderStage(o);
@@ -331,7 +345,7 @@ on('reorder', id => { const o = S.orders.find(x => x.id === id); o.lines.forEach
 
 /* rating */
 let RT = {};
-R.rate = id => { const o = S.orders.find(x => x.id === id); const cfg = SVC[o.svc]; RT = RT.id === id ? RT : {id, s:0, c:0, tags:[], items:{}};
+R.rate = id => { const o = S.orders.find(x => x.id === id); if (!o) return notFound('Rate your order', NO_ORDER); const cfg = SVC[o.svc]; RT = RT.id === id ? RT : {id, s:0, c:0, tags:[], items:{}};
   const starRow = (k, label) => `<div class="field"><span class="lbl" id="l-${k}">${label}</span><div class="stars" role="radiogroup" aria-labelledby="l-${k}">${[1, 2, 3, 4, 5].map(n => `<button type="button" role="radio" data-star="${k}" data-n="${n}" aria-checked="${RT[k] >= n}" aria-label="${n} star${n > 1 ? 's' : ''}">${ico(I.star)}</button>`).join('')}</div></div>`;
   return bar('Rate your order') + `<div class="pad"><h2 class="h">How was ${esc(o.title)}?</h2><p class="body">Ratings are public without your name. Tips can still be changed for an hour.</p>
   ${starRow('s', cfg.rateStore || 'The store')}${o.mode !== 'pickup' && cfg.rateCourier !== false ? starRow('c', 'The courier') : ''}
@@ -342,11 +356,11 @@ R.rate = id => { const o = S.orders.find(x => x.id === id); const cfg = SVC[o.sv
 on('star', (k, t) => { RT[k] = +t.dataset.n; rerender(); });
 on('rtag', v => { const i = RT.tags.indexOf(v); i < 0 ? RT.tags.push(v) : RT.tags.splice(i, 1); rerender(); });
 on('ritem', (k, t) => { RT.items[k] = +t.dataset.v; rerender(); });
-after.rate = id => { $('rateGo').addEventListener('click', () => { if (!RT.s) return showErr('rate', 'Choose stars for the store first.'); const o = S.orders.find(x => x.id === id); o.rated = {...RT, txt:$('rTxt').value}; save(); RT = {}; say('Thanks, your rating was sent'); go('track/' + id); }); };
+after.rate = id => { $('rateGo')?.addEventListener('click', () => { if (!RT.s) return showErr('rate', 'Choose stars for the store first.'); const o = S.orders.find(x => x.id === id); o.rated = {...RT, txt:$('rTxt').value}; save(); RT = {}; say('Thanks, your rating was sent'); go('track/' + id); }); };
 
 /* help: report an issue per item, instant refund to balance (Uber Eats / Getir style) */
 let HP = {};
-R.help = id => { const o = S.orders.find(x => x.id === id); HP = HP.id === id ? HP : {id, kind:null, items:{}};
+R.help = id => { const o = S.orders.find(x => x.id === id); if (!o) return notFound('Help with this order', NO_ORDER); HP = HP.id === id ? HP : {id, kind:null, items:{}};
   if (o.srv && o.srv.status !== 'delivered') return helpLater(o);
   const kinds = SVC[o.svc].helpKinds || [['missing', 'Missing item'], ['wrong', 'Wrong item'], ['quality', 'Quality or damaged'], ['late', 'Very late'], ['other', 'Something else']];
   return bar('Help with this order') + `<div class="pad"><h2 class="h">What went wrong?</h2><p class="body">${esc(o.title)} · ${o.id}</p><div role="radiogroup" aria-label="Problem">${kinds.map(([k, l]) => radio('hk', k, HP.kind, l)).join('')}</div>
@@ -504,7 +518,7 @@ addStore({id:'b-pizza', svc:'food', n:'Forno Napoli', mono:'FN', cuisine:'Pizza 
   {id:'f31', sec:'Pizza', n:'Diavola', d:'Tomato, mozzarella, spicy beef salami', price:420, opts:[{n:'Size', req:1, def:'32 cm', c:[['32 cm', 0], ['40 cm', 120]]}]},
   {id:'f32', sec:'Pasta', n:'Cacio e pepe', d:'Tonnarelli, pecorino, black pepper', price:330, tags:['Vegetarian']},
   {id:'f33', sec:'Desserts', n:'Tiramisu', d:'Mascarpone, espresso, cocoa', price:190, tags:['Vegetarian']}]});
-addStore({id:'b-sushi', svc:'food', n:'Kaito Sushi', mono:'KS', cuisine:'Sushi · Japanese', area:'Acıbadem', addr:'Acıbadem Caddesi 51, Kadıköy', rating:4.4, reviews:980, eta:[35, 50], fee:45, min:400, price:3, diet:[], closed:'today at 12:00', items:[
+addStore({id:'b-sushi', svc:'food', n:'Kaito Sushi', mono:'KS', cuisine:'Sushi · Japanese', area:'Acıbadem', addr:'Acıbadem Caddesi 51, Kadıköy', rating:4.4, reviews:980, eta:[35, 50], fee:45, min:400, price:3, diet:[], closed:true, items:[
   {id:'f40', sec:'Rolls', n:'Salmon avocado roll', d:'8 pieces', price:420}, {id:'f41', sec:'Rolls', n:'Vegetable roll', d:'8 pieces, cucumber, avocado, carrot', price:290, tags:['Vegan']},
   {id:'f42', sec:'Sets', n:'Sushi set for two', d:'24 pieces, miso soup ×2', price:1250}]});
 addStore({id:'b-cafe', svc:'food', n:'Moda Kahve', mono:'MK', cuisine:'Coffee · Breakfast', area:'Moda', addr:'Şair Nefi Sokak 3, Kadıköy', rating:4.9, reviews:742, eta:[10, 20], fee:19, min:100, price:1, diet:['vegetarian'], pickup:false, items:[
@@ -521,13 +535,13 @@ const foodList = () => { let L = Object.values(STORES).filter(s => s.svc === 'fo
   if (FF.free) L = L.filter(s => s.fee === 0 || S.plus); if (FF.top) L = L.filter(s => s.rating >= 4.5); if (FF.fast) L = L.filter(s => s.eta[1] <= 30); if (FF.offers) L = L.filter(s => s.offer);
   const k = {rec:s => -(s.rating * 100 - s.eta[0]), rating:s => -s.rating, time:s => s.eta[0], fee:s => s.fee}[FF.sort]; L.sort((a, b) => (a.closed ? 1 : 0) - (b.closed ? 1 : 0) || k(a) - k(b)); return L; };
 R.food = () => { const L = foodList(); const nf = [FF.free, FF.top, FF.fast, FF.offers].filter(Boolean).length + FF.diet.length;
-  return bar('Food', `<button class="ic" type="button" data-go="search" aria-label="Search food">${ico(I.search)}</button>`) + `<div class="pad"><div style="margin-top:12px">${addrBtn()}</div>
+  return bar('Food', `<button class="ic" type="button" data-go="search" aria-label="Search food">${ico(I.search)}</button>${basketBtn()}`) + `<div class="pad"><div style="margin-top:12px">${addrBtn()}</div>
   <button type="button" class="card" data-go="whattoeat" style="margin-top:12px"><small>Not sure? · generated suggestion</small><b>What should I eat?</b><small class="d">Three picks from your past orders and today's top-rated dishes nearby.</small></button>
   <div class="chips" role="group" aria-label="Cuisine" style="margin-top:16px">${CUISINES.map(c => `<button type="button" class="chip" data-cui="${c}" aria-pressed="${FF.cui === c}">${c}</button>`).join('')}</div>
   <div class="chips" role="group" aria-label="Quick filters" style="margin-top:8px"><button type="button" class="chip" data-sheet="ffilter" aria-haspopup="dialog">${ico(I.filter)}<span class="vh">All filters</span> Filters${nf ? `<span class="cnt">${nf}</span>` : ''}</button>
   ${[['free', 'Free delivery'], ['top', 'Rated 4.5+'], ['fast', 'Under 30 min'], ['offers', 'Offers']].map(([k, l]) => `<button type="button" class="chip" data-ff="${k}" aria-pressed="${FF[k]}">${l}</button>`).join('')}</div>
   <div class="sh"><h2>${L.length ? pl(L.length, 'restaurant') : 'No restaurants'}</h2><label class="vh" for="fSort">Sort by</label><span class="selw" style="width:190px"><select id="fSort" class="inp" style="min-height:44px">${[['rec', 'Recommended'], ['rating', 'Rating'], ['time', 'Delivery time'], ['fee', 'Delivery fee']].map(([k, l]) => `<option value="${k}"${FF.sort === k ? ' selected' : ''}>${l}</option>`).join('')}</select></span></div>
-  <div class="list">${L.map(storeRow).join('') || '<p class="empty">Nothing matches these filters. <button type="button" class="btn quiet" data-ffreset style="min-height:44px;margin-left:6px">Clear filters</button></p>'}</div></div>${note()}`; };
+  <div class="list">${L.map(storeLine).join('') || '<p class="empty">Nothing matches these filters. <button type="button" class="btn quiet" data-ffreset style="min-height:44px;margin-left:6px">Clear filters</button></p>'}</div></div>${note()}`; };
 after.food = () => { $('fSort').addEventListener('change', e => { FF.sort = e.target.value; rerender(); }); };
 on('cui', v => { FF.cui = v; rerender(); });
 on('ff', k => { FF[k] = !FF[k]; rerender(); });
@@ -539,19 +553,19 @@ on('fdiet', (k, t) => { const i = FF.diet.indexOf(k); i < 0 ? FF.diet.push(k) : 
 on('fapply', () => { closeSheet(); rerender(); });
 
 /* group order (Uber Eats / DoorDash) */
-R.group = id => { const st = STORES[id]; if (!GROUP || GROUP.store !== id) GROUP = {store:id, people:[{n:'You', items:cartCount(id)}, {n:'Elif', items:2, sum:575}, {n:'Can', items:1, sum:385}], limit:0, deadline:'19:30'};
+R.group = id => { const st = STORES[id]; if (!st) return notFound('Group order', 'This store is not available.'); if (!GROUP || GROUP.store !== id) GROUP = {store:id, people:[{n:'You', items:cartCount(id)}, {n:'Elif', items:2, sum:575}, {n:'Can', items:1, sum:385}], limit:0, deadline:'19:30'};
   return bar('Group order') + `<div class="pad"><h2 class="h">${esc(st.n)}</h2><p class="body">Everyone adds their own food to one basket. You pay and place the order.</p>
   <div class="card"><small>Invite link</small><b style="word-break:break-all">swipe.app/g/${id.slice(2)}-7Q4</b><button type="button" class="btn secondary full" data-msg="Link copied" style="margin-top:8px">Copy link</button></div>
   <div class="sh"><h2>People</h2></div><div class="list">${GROUP.people.map(p => `<div class="row"><span class="tk" aria-hidden="true">${p.n[0]}</span><span class="main"><b>${p.n}</b><small>${p.n === 'You' ? pl(cartCount(id), 'item') + ' · ' + tl(cartSub(id)) : pl(p.items, 'item') + ' · ' + tl(p.sum) + ' · ready'}</small></span></div>`).join('')}</div>
   <div class="field" style="margin-top:16px"><label for="gLim">Spending limit per person (optional)</label><input id="gLim" class="inp" inputmode="numeric" placeholder="No limit" value="${GROUP.limit || ''}"></div>
   <div class="field"><label for="gDl">Order by</label><span class="selw"><select id="gDl" class="inp">${['19:00', '19:30', '20:00', '20:30', '21:00'].map(t => `<option${GROUP.deadline === t ? ' selected' : ''}>${t}</option>`).join('')}</select></span></div>
   <p class="body">Each person can pay you back through SwipeFinance after the order.</p></div>${note()}
-  <div class="dock"><button type="button" class="btn secondary" data-go="store/${id}">Add my items</button><button type="button" class="btn primary" data-gplace="${id}">Review group basket</button></div>`; };
+  <div class="dock"><button type="button" class="btn secondary" data-go="store/${id}">Add my items</button><button type="button" class="btn primary" data-gplace="${id}">Review<span class="vh"> group</span> basket</button></div>`; };
 on('gplace', id => { GROUP.people.filter(p => p.n !== 'You').forEach((p, i) => addLine(p.n === 'Elif' ? (STORES[id].svc === 'food' ? storeItems(id)[1].id : storeItems(id)[0].id) : storeItems(id)[0].id, 1, {}, 'For ' + p.n)); GROUP.people.forEach(p => { if (p.n !== 'You') p.items = 0; }); say('Everyone’s items are in the basket'); go('cart/' + id); });
 
 /* AI suggestion (Getir "Ne Yesem") — labelled as generated */
 R.whattoeat = () => { const picks = [['f52', 'You often order breakfast on Saturdays.'], ['f20', 'Top-rated vegan dish within 25 minutes.'], ['f10', 'Most reordered dish near you this week.']];
-  return bar('What should I eat?') + `<div class="pad"><div class="ai" style="margin-top:16px"><small class="mute" style="font-size:12px">Generated suggestion · can be wrong · not health advice</small>
+  return bar('What should I eat?', basketBtn()) + `<div class="pad"><div class="ai" style="margin-top:16px"><small class="mute" style="font-size:12px">Generated suggestion · can be wrong · not health advice</small>
   <ul>${picks.map(([id, why]) => `<li><b>${esc(ITEMS[id].n)}</b> from ${esc(STORES[ITEMS[id].store].n)}. ${why}</li>`).join('')}</ul><p class="src">Based on your orders in swipe and public ratings. Turn this off in Account › Privacy.</p></div>
   <div class="list" style="margin-top:16px">${picks.map(([id]) => { const it = ITEMS[id]; return `<button type="button" class="row" data-go="store/${it.store}"><span class="tk" aria-hidden="true">${ico(I.food)}</span><span class="main"><b>${esc(it.n)}</b><small>${esc(STORES[it.store].n)} · ${tl(it.price)}</small></span></button>`; }).join('')}</div></div>${note()}`; };
 /* swipe express — benchmarks: Getir, Getir Büyük, Instacart, Gopuff */
@@ -586,7 +600,7 @@ addStore({id:'x-swipe', svc:'express', n:'swipe express', mono:'sx', cuisine:'Gr
 const AISLES = [...new Set(storeItems('x-swipe').map(i => i.sec))];
 let XA = 'All';
 SVC.express.storeView = st => { const items = storeItems(st.id).filter(i => XA === 'All' || i.sec === XA); const deals = storeItems(st.id).filter(i => i.was);
-  return bar(esc(st.n), `<button class="ic" type="button" data-go="search" aria-label="Search groceries">${ico(I.search)}</button>`) + `<div class="pad"><div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center">${addrBtn()}<span class="status open"><i aria-hidden="true"></i>${st.eta[0]}–${st.eta[1]} min</span></div>
+  return bar(esc(st.n), `<button class="ic" type="button" data-go="search" aria-label="Search groceries">${ico(I.search)}</button>${basketBtn(st.id)}`) + `<div class="pad"><div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center">${addrBtn()}<span class="status open"><i aria-hidden="true"></i>${st.eta[0]}–${st.eta[1]} min</span></div>
   <div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button type="button" class="qa" data-go="xlist"><span class="bx">${ico(I.camera)}</span>Photo of my list</button><button type="button" class="qa" data-go="xready"><span class="bx">${ico(I.repeat)}</span>Ready basket</button><button type="button" class="qa" data-go="xlists"><span class="bx">${ico(I.list)}</span>My lists</button></div>
   ${deals.length && XA === 'All' ? `<div class="sh"><h2>Deals this week</h2></div><div class="pgrid">${deals.map(pcard).join('')}</div>` : ''}
   <div class="chips" role="group" aria-label="Aisles" style="margin-top:20px">${['All', ...AISLES].map(a => `<button type="button" class="chip" data-xa="${esc(a)}" aria-pressed="${XA === a}">${esc(a)}</button>`).join('')}</div>
@@ -654,16 +668,16 @@ addStore({id:'m-market', svc:'market', n:'swipe market', mono:'sm', cuisine:'Mar
 const MCATS = ['Electronics', 'Fashion', 'Home', 'Sports', 'Books'];
 let MF = {cat:'All', sort:'rec', free:false, r4:false, max:''};
 R.mhome = () => { const deals = storeItems('m-market').filter(i => i.was);
-  return bar('Market', `<button class="ic" type="button" data-go="mfavs" aria-label="Saved items">${ico(I.heart)}</button><button class="ic" type="button" data-go="cart/m-market" aria-label="Basket, ${cartCount('m-market')} items">${ico(I.express)}</button>`) +
+  return bar('Market', `<button class="ic" type="button" data-go="mfavs" aria-label="Saved items">${ico(I.heart)}</button>${basketBtn('m-market')}`) +
   `<div class="pad"><button type="button" class="searchbtn" data-go="search">${ico(I.search)}Search products and brands</button>
   <div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button type="button" class="qa" data-go="mcoupons"><span class="bx">${ico(I.tag)}</span>Coupons</button><button type="button" class="qa" data-go="mfavs"><span class="bx">${ico(I.heart)}</span>Saved</button><button type="button" class="qa" data-go="orders"><span class="bx">${ico(I.box)}</span>Orders and returns</button></div>
-  <div class="sh"><h2>Flash deals</h2><span class="mute" style="font-size:13px">Ends in 3 h 12 min</span></div><div class="pgrid">${deals.map(mcard).join('')}</div>
-  <div class="sh"><h2>Categories</h2></div><div class="list">${MCATS.map(c => `<button type="button" class="row" data-go="mcat/${c}"><span class="tk" aria-hidden="true">${ico(I.box)}</span><span class="main"><b>${c}</b><small>${storeItems('m-market').filter(i => i.sec === c).length} products shown</small></span></button>`).join('')}</div>
+  <div class="sh"><h2>Flash deals</h2></div><div class="pgrid">${deals.map(mcard).join('')}</div>
+  <div class="sh"><h2>Categories</h2></div><div class="list">${MCATS.map(c => `<button type="button" class="row" data-go="mcat/${c}"><span class="tk" aria-hidden="true">${ico(I.box)}</span><span class="main"><b>${c}</b><small>${pl(storeItems('m-market').filter(i => i.sec === c).length, 'product')} shown</small></span></button>`).join('')}</div>
   <div class="sh"><h2>Sellers you follow</h2></div><div class="list">${['nw', 'bk'].map(k => `<button type="button" class="row" data-go="mseller/${k}"><span class="tk" aria-hidden="true">${SELLERS[k].n.slice(0, 2)}</span><span class="main"><b>${SELLERS[k].n}</b><small>Seller score ${SELLERS[k].r} · ${SELLERS[k].f} followers</small></span></button>`).join('')}</div></div>${note()}`; };
 const mcard = it => `<div class="pc"><button type="button" class="open" data-go="product/${it.id}"><span class="ph2" aria-hidden="true">${it.was ? `<span class="badge">−${Math.round((1 - it.price / it.was) * 100)}%</span>` : ''}${esc(it.n)}${API.pic(it.id)}</span><span><b>${tl0(it.price)}</b>${it.was ? `<span class="vh">, was </span><span class="was">${tl0(it.was)}</span>` : ''}</span><span class="nm">${esc(it.n)}</span><small>★ ${it.r} (${it.rc.toLocaleString('en-US')}) · ${SELLERS[it.seller].n}</small></button></div>`;
 R.mcat = c => { MF.cat = c; let L = storeItems('m-market').filter(i => i.sec === c); if (MF.r4) L = L.filter(i => i.r >= 4.5); if (MF.max) L = L.filter(i => i.price <= +MF.max);
   L.sort({rec:(a, b) => b.rc - a.rc, low:(a, b) => a.price - b.price, high:(a, b) => b.price - a.price, rating:(a, b) => b.r - a.r}[MF.sort]);
-  return bar(esc(c)) + `<div class="pad"><div class="chips" role="group" aria-label="Filters" style="margin-top:12px"><button type="button" class="chip" data-mf="r4" aria-pressed="${MF.r4}">Rated 4.5+</button>${[1000, 2000].map(v => `<button type="button" class="chip" data-mmax="${v}" aria-pressed="${+MF.max === v}">Under ${tl0(v)}</button>`).join('')}</div>
+  return bar(esc(c), basketBtn('m-market')) + `<div class="pad"><div class="chips" role="group" aria-label="Filters" style="margin-top:12px"><button type="button" class="chip" data-mf="r4" aria-pressed="${MF.r4}">Rated 4.5+</button>${[1000, 2000].map(v => `<button type="button" class="chip" data-mmax="${v}" aria-pressed="${+MF.max === v}">Under ${tl0(v)}</button>`).join('')}</div>
   <div class="sh"><h2>${pl(L.length, 'product')}</h2><label class="vh" for="mSort">Sort by</label><span class="selw" style="width:170px"><select id="mSort" class="inp" style="min-height:44px">${[['rec', 'Most reviewed'], ['low', 'Price, low to high'], ['high', 'Price, high to low'], ['rating', 'Rating']].map(([k, l]) => `<option value="${k}"${MF.sort === k ? ' selected' : ''}>${l}</option>`).join('')}</select></span></div>
   <div class="pgrid">${L.map(mcard).join('') || '<p class="empty">No products match.</p>'}</div></div>${note()}`; };
 after.mcat = () => { $('mSort').addEventListener('change', e => { MF.sort = e.target.value; rerender(); }); };
@@ -674,7 +688,7 @@ on('mmax', v => { MF.max = +MF.max === +v ? '' : v; rerender(); });
 let MSEL = {}, MTAB = 'reviews';
 R.product = id => { const it = ITEMS[id]; if (!it) return bar('Product') + '<p class="empty">This product is no longer sold.</p>'; const sel = MSEL[id] || (MSEL[id] = {}); const s = SELLERS[it.seller]; const fav = S.favItems.includes(id); const al = S.alerts.find(a => a.id === id);
   const hist = it.hist ? `<div class="sh"><h2>Price history</h2></div><div class="bars" role="img" aria-label="Price over the last 6 months: ${it.hist.map(tl0).join(', ')}">${it.hist.map((v, i) => `<div><span>${['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][i]}</span><span class="bt"><i style="width:${v / Math.max(...it.hist) * 100}%;background:var(--${i === 5 ? 'ink' : 'tile2'})"></i></span><b>${tl0(v)}</b></div>`).join('')}</div><p class="body">Lowest in 6 months. Prices are shown as the seller set them.</p>` : '';
-  return bar(esc(s.n), `<button class="ic" type="button" data-mfav="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Remove from saved' : 'Save'}">${ico(I.heart)}</button><button class="ic" type="button" data-msg="Link copied" aria-label="Share">${ico(I.share)}</button>`) +
+  return bar(esc(s.n), `<button class="ic" type="button" data-mfav="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Remove from saved' : 'Save'}">${ico(I.heart)}</button><button class="ic" type="button" data-msg="Link copied" aria-label="Share">${ico(I.share)}</button>${basketBtn('m-market')}`) +
   `<div class="pc" style="padding:0 20px"><span class="ph2" aria-hidden="true" style="margin-top:12px;aspect-ratio:4/3">${esc(it.n)}${API.pic(it.id)}</span></div>
   <div class="pad"><h2 class="h" style="font-size:22px">${esc(it.n)}</h2><p class="body">★ ${it.r} · ${it.rc.toLocaleString('en-US')} ratings · sold by <button type="button" class="btn quiet" data-go="mseller/${it.seller}" style="min-height:44px;padding:0 10px;font-size:14px">${s.n} · ${s.r}</button></p>
   <p class="big" style="font-size:28px">${tl(it.price)}${it.was ? `<span class="vh">, was </span><s class="mute" style="font-size:16px;font-weight:400;margin-left:8px">${tl(it.was)}</s>` : ''}</p>
@@ -701,10 +715,10 @@ on('malert', id => { const it = ITEMS[id]; const al = S.alerts.find(a => a.id ==
   $('alGo').onclick = () => { const v = +$('alv').value; if (!v || v >= it.price) return showErr('alv', 'Enter a price below ' + tl0(it.price) + '.'); S.alerts = S.alerts.filter(a => a.id !== id); S.alerts.push({id, below:v}); save(); closeSheet(); say('Alert saved'); rerender(); };
   $('alDel') && ($('alDel').onclick = () => { S.alerts = S.alerts.filter(a => a.id !== id); save(); closeSheet(); rerender(); }); });
 after.product = id => { $('mqGo')?.addEventListener('click', () => { const v = $('mq').value.trim(); if (v.length < 10) return showErr('mq', 'Write at least 10 characters.'); $('mq').value = ''; showErr('mq', ''); say('Sent. Sellers usually answer within a day'); }); };
-R.mfavs = () => { const L = S.favItems.map(i => ITEMS[i]).filter(Boolean); return bar('Saved items') + `<div class="pad">${L.length ? `<div class="pgrid">${L.map(mcard).join('')}</div>` : '<p class="empty">Tap the heart on a product to save it. We tell you when its price drops.</p>'}
+R.mfavs = () => { const L = S.favItems.map(i => ITEMS[i]).filter(Boolean); return bar('Saved items', basketBtn('m-market')) + `<div class="pad">${L.length ? `<div class="pgrid">${L.map(mcard).join('')}</div>` : '<p class="empty">Tap the heart on a product to save it. We tell you when its price drops.</p>'}
   ${S.alerts.length ? `<div class="sh"><h2>Price alerts</h2></div><div class="list">${S.alerts.map(a => `<button type="button" class="row" data-go="product/${a.id}"><span class="main"><b>${esc(ITEMS[a.id].n)}</b><small>Below ${tl0(a.below)} · now ${tl0(ITEMS[a.id].price)}</small></span></button>`).join('')}</div>` : ''}</div>${note()}`; };
-R.mseller = k => { const s = SELLERS[k]; const L = storeItems('m-market').filter(i => i.seller === k);
-  return bar(s.n) + `<div class="pad"><div class="facts"><div><small>Seller score</small><b>${s.r} / 10</b></div><div><small>Followers</small><b>${s.f}</b></div><div><small>Ships in</small><b>1 day</b></div></div>
+R.mseller = k => { const s = SELLERS[k]; if (!s) return notFound('Seller', 'This seller is not available.'); const L = storeItems('m-market').filter(i => i.seller === k);
+  return bar(s.n, basketBtn('m-market')) + `<div class="pad"><div class="facts"><div><small>Seller score</small><b>${s.r} / 10</b></div><div><small>Followers</small><b>${s.f}</b></div><div><small>Ships in</small><b>1 day</b></div></div>
   <button type="button" class="btn secondary full" data-msg="Following ${s.n}" style="margin-top:12px">Follow</button><div class="sh"><h2>Products</h2></div><div class="pgrid">${L.map(mcard).join('')}</div></div>${note()}`; };
 R.mcoupons = () => bar('Coupons') + `<div class="pad">${[['₺100 off electronics', 'Orders over ₺1,500 · until 31 December', 'nw'], ['15% off fashion', 'Up to ₺300 · Kadıköy Textile · until 25 December', 'ka']].map(([t, d]) => `<div class="card" style="margin-top:12px"><b>${t}</b><small class="d">${d}</small><button type="button" class="btn secondary" data-msg="Coupon saved; it applies at checkout" style="margin-top:8px">Collect</button></div>`).join('')}</div>${note()}`;
 SVC.market.cartExtras = st => { const by = {}; (S.carts[st.id] || []).forEach(l => { const k = ITEMS[l.item].seller; by[k] = (by[k] || 0) + unitPrice(l) * l.q; });
@@ -757,7 +771,7 @@ addStore({id:'w-sirma', svc:'water', n:'Sırma dealer, Acıbadem', mono:'Sı', c
 let WS = 'price';
 R.water = () => { const L = Object.values(STORES).filter(s => s.svc === 'water'); const c19 = s => storeItems(s.id).find(i => i.carboy).price;
   L.sort({price:(a, b) => c19(a) - c19(b), ph:(a, b) => b.ph - a.ph, time:(a, b) => a.eta[0] - b.eta[0], rating:(a, b) => b.rating - a.rating}[WS]);
-  return bar('Water') + `<div class="pad"><div style="margin-top:12px">${addrBtn()}</div>
+  return bar('Water', basketBtn()) + `<div class="pad"><div style="margin-top:12px">${addrBtn()}</div>
   ${S.waterSub ? `<button type="button" class="card" data-go="wsub" style="margin-top:12px"><small>Subscription</small><b>${S.waterSub.q} × ${esc(ITEMS[S.waterSub.item].n)}</b><small class="d">Every ${S.waterSub.every === 7 ? 'week' : S.waterSub.every + ' days'} on ${S.waterSub.day} · next ${dayLabel(2)}</small></button>` :
     `<button type="button" class="card" data-go="wsub" style="margin-top:12px"><small>Never run out</small><b>Set up a water subscription</b><small class="d">Choose a day; we bring water and take empties every week or two. Skip or pause any time.</small></button>`}
   <div class="sh"><h2>Compare 19 L carboys</h2></div>
@@ -819,7 +833,7 @@ addStore({id:'c-flora', svc:'flowers', n:'Atelier Flora', mono:'AF', cuisine:'Fl
 let GF = {who:'', occ:'', max:''};
 const OCC = [['birthday', 'Birthday'], ['love', 'Love'], ['anniversary', 'Anniversary'], ['thanks', 'Thank you'], ['newhome', 'New home'], ['getwell', 'Get well'], ['sorry', 'Sorry']];
 R.flowers = () => { const st = STORES['c-flora']; const L = storeItems('c-flora').filter(i => (!GF.occ || i.occ.includes(GF.occ)) && (!GF.max || i.price <= +GF.max)); const cut = +hm(NOW()).slice(0, 2) < 17;
-  return bar('Flowers', `<button class="ic" type="button" data-go="cart/c-flora" aria-label="Basket, ${cartCount('c-flora')} items">${ico(I.express)}</button>`) + `<div class="pad">
+  return bar('Flowers', basketBtn('c-flora')) + `<div class="pad">
   <p class="body" style="margin-top:12px">${cut ? 'Order before 17:00 for delivery today.' : 'Same-day orders closed at 17:00. Delivery from tomorrow morning.'}</p>
   <div class="card"><small>Gift finder</small><b>Find the right gift</b>
   <div class="field" style="margin-top:8px"><span class="lbl" id="occl">Occasion</span><div class="wrapchips" role="group" aria-labelledby="occl">${OCC.map(([k, l]) => `<button type="button" class="chip" data-gocc="${k}" aria-pressed="${GF.occ === k}">${l}</button>`).join('')}</div></div>
@@ -930,11 +944,11 @@ after.rplaces = () => { $('nplGo').addEventListener('click', () => { const v = $
 on('pdel', i => { S.places.splice(+i, 1); save(); rerender(); });
 /* rating a ride: add tip on the rating screen */
 const _rate = R.rate;
-R.rate = id => { const o = S.orders.find(x => x.id === id); const html = _rate(id); if (o.svc !== 'ride') return html;
+R.rate = id => { const o = S.orders.find(x => x.id === id); const html = _rate(id); if (o?.svc !== 'ride') return html;
   return html.replace('<div class="field" style="margin-top:16px"><label for="rTxt">', `<div class="sh"><h2>Tip ${esc(o.extra.driver.n)}</h2></div><div class="chips" role="group" aria-label="Tip">${[0, 20, 40, 60].map(v => `<button type="button" class="chip" data-rtip="${v}" aria-pressed="${(RT.tip || 0) === v}">${v ? tl0(v) : 'No tip'}</button>`).join('')}</div><div class="field" style="margin-top:16px"><label for="rTxt">`); };
 on('rtip', v => { RT.tip = +v; rerender(); });
 const _afterRate = after.rate;
-after.rate = id => { _afterRate(id); const o = S.orders.find(x => x.id === id); if (o.svc !== 'ride') return;
+after.rate = id => { _afterRate(id); const o = S.orders.find(x => x.id === id); if (o?.svc !== 'ride') return;
   $('rateGo').addEventListener('click', async () => { const t = (o.rated && o.rated.tip) || 0; if (t && !o.tip) { if (!(await API.cmd('/api/services/rides/' + o.id + '/change', {tip:t}, showErr, {softMissing:true}))) return; o.tip = t; if (o.pay === 'balance') S.balance -= t; save(); } }); };
 /* Activity, one search, account, addresses, swipe+, notifications */
 let ACTF = 'all';
@@ -955,7 +969,7 @@ const paintSearch = () => { const q = QS.trim().toLowerCase(); const box = $('qr
   const it = Object.values(ITEMS).filter(i => (i.n + ' ' + (i.d || '')).toLowerCase().includes(q)).slice(0, 12);
   const pl2 = Object.keys(PLACES).filter(p => p.toLowerCase().includes(q) && !['Current location', 'Home', 'Work'].includes(p));
   const grp = (t, html) => html ? `<div class="sh"><h2>${t}</h2></div><div class="list">${html}</div>` : '';
-  box.innerHTML = grp('Stores', st.map(storeRow).join('')) + grp('Products and dishes', it.map(i => { const s = STORES[i.store]; return `<button type="button" class="row" data-go="${s.svc === 'market' ? 'product/' + i.id : 'store/' + s.id}"><span class="tk" aria-hidden="true">${ico(I[s.svc])}</span><span class="main"><b>${esc(i.n)}</b><small>${SVC[s.svc].name} · ${esc(s.svc === 'market' ? SELLERS[i.seller].n : s.n)}</small></span><span class="val"><b>${tl(i.price)}</b></span></button>`; }).join('')) +
+  box.innerHTML = grp('Stores', st.map(storeLine).join('')) + grp('Products and dishes', it.map(i => { const s = STORES[i.store]; return `<button type="button" class="row" data-go="${s.svc === 'market' ? 'product/' + i.id : 'store/' + s.id}"><span class="tk" aria-hidden="true">${ico(I[s.svc])}</span><span class="main"><b>${esc(i.n)}</b><small>${SVC[s.svc].name} · ${esc(s.svc === 'market' ? SELLERS[i.seller].n : s.n)}</small></span><span class="val"><b>${tl(i.price)}</b></span></button>`; }).join('')) +
     grp('Rides', pl2.map(p => `<button type="button" class="row" data-rto2="${esc(p)}"><span class="tk" aria-hidden="true">${ico(I.ride)}</span><span class="main"><b>Ride to ${esc(p)}</b><small>From ${tl0(fare(RIDES[0]))}</small></span></button>`).join('')) ||
     `<p class="empty">No results for “${esc(QS)}”. Check the spelling or try a shorter word.</p>`; };
 let qT; after.search = () => { const q = $('qs'); paintSearch(); q.addEventListener('input', () => { QS = q.value; clearTimeout(qT); qT = setTimeout(paintSearch, 200); }); };
@@ -967,7 +981,7 @@ const ME = () => { const u = API.me(); return u && !u.guest ? u : null; };
 R.account = () => top('Account') + `<div class="pad"><div class="card" style="margin-top:8px"><small>${ME() ? 'Signed in as ' + esc(ME().email) : 'Not signed in'}</small><b>${ME() ? esc(ME().name) : 'Guest'}</b><small class="d">${S.points.toLocaleString('en-US')} points · worth ${tl(S.points / 100)} on any order</small></div>
   <div class="list" style="margin-top:12px"><a class="row" href="/account/?mode=signin&amp;next=%2Fservices%2F%23account"><span class="tk" aria-hidden="true">${ico(I.user)}</span><span class="main"><b>${ME() ? 'Sign-in details' : 'Sign in or create an account'}</b><small>${ME() ? 'See your email or sign out' : 'With an email and password'}</small></span></a></div>
   <div class="sh"><h2>Membership and money</h2></div><div class="list">
-  <button type="button" class="row" data-go="plus"><span class="tk" aria-hidden="true">${ico(I.star)}</span><span class="main"><b>swipe+</b><small>${S.plus ? 'Member · renews 18 January' : 'Free for 30 days, then ₺99 a month'}</small></span></button>
+  <button type="button" class="row" data-go="plus"><span class="tk" aria-hidden="true">${ico(I.star)}</span><span class="main"><b>swipe+</b><small>${S.plus ? 'Member' : 'Free for 30 days, then ₺99 a month'}</small></span></button>
   <a class="row" href="/finance/"><span class="tk" aria-hidden="true">${ico(I.wallet)}</span><span class="main"><b>SwipeFinance balance</b><small>${tl(S.balance)} · add money, cards, transfers</small></span></a></div>
   <div class="sh"><h2>Delivery</h2></div><div class="list"><button type="button" class="row" data-go="addresses"><span class="tk" aria-hidden="true">${ico(I.pin)}</span><span class="main"><b>Addresses</b><small>${S.addrs.length} saved</small></span></button>
   <button type="button" class="row" data-go="rplaces"><span class="tk" aria-hidden="true">${ico(I.ride)}</span><span class="main"><b>Ride places</b><small>${S.places.length} saved</small></span></button>
@@ -992,12 +1006,12 @@ after.addresses = () => { $('aGo').addEventListener('click', () => { const v = i
   if (bad) return; const id = 'a' + NOW(); S.addrs.push({id, label:v('aL'), line:v('aS'), area:v('aA'), note:v('aN')}); S.addr = id; save(); say('Address saved and selected'); rerender(); }); };
 on('adel', id => { S.addrs = S.addrs.filter(a => a.id !== id); if (S.addr === id) S.addr = S.addrs[0].id; save(); rerender(); });
 
-R.plus = () => bar('swipe+') + `<div class="pad"><h2 class="h">${S.plus ? 'You are a member' : 'One membership for every service'}</h2><p class="body">${S.plus ? 'Renews 18 January for ₺99. Cancel any time; benefits last to the end of the month.' : 'Free for 30 days, then ₺99 a month. Cancel any time in two taps.'}</p>
+R.plus = () => bar('swipe+') + `<div class="pad"><h2 class="h">${S.plus ? 'You are a member' : 'One membership for every service'}</h2><p class="body">${S.plus ? '₺99 a month. Cancel any time.' : 'Free for 30 days, then ₺99 a month. Cancel any time in two taps.'}</p>
   ${kvl([['Food', 'Free delivery over ₺300'], ['Express', 'Free delivery over ₺250'], ['Market', 'Free shipping on every order'], ['Water and flowers', 'Free delivery'], ['Ride', '5% back in points'], ['Points', '5% back instead of 2% when you pay with SwipeFinance']])}
   <p class="body" style="margin-top:12px">Saved so far: ${tl(S.orders.reduce((a, o) => a + (S.plus && o.del === 0 && STORES[o.store]?.fee ? STORES[o.store].fee : 0), 0))}.</p></div>${note()}
   <div class="dock">${S.plus ? '<button type="button" class="btn secondary" data-plus="0">Cancel membership</button>' : '<button type="button" class="btn primary" data-plus="1">Start free trial</button>'}</div>`;
-on('plus', async v => { if (v === '1') { if (!(await API.cmd('/api/services/plus', {on:true}, (f, m) => say(m)))) return; S.plus = true; save(); say('Welcome to swipe+. Free until 18 January'); return rerender(); }
-  openSheet(`<h2 id="sheetT">Cancel swipe+?</h2><p class="body">You keep the benefits until 18 January. After that delivery fees apply again.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" data-pluscancel>Cancel membership</button><button type="button" class="btn secondary" data-close>Keep swipe+</button></div>`); });
+on('plus', async v => { if (v === '1') { if (!(await API.cmd('/api/services/plus', {on:true}, (f, m) => say(m)))) return; S.plus = true; save(); say('Welcome to swipe+. Your first 30 days are free'); return rerender(); }
+  openSheet(`<h2 id="sheetT">Cancel swipe+?</h2><p class="body">Delivery fees apply again from your next order.</p><div style="display:grid;gap:8px;margin-top:12px"><button type="button" class="btn primary" data-pluscancel>Cancel membership</button><button type="button" class="btn secondary" data-close>Keep swipe+</button></div>`); });
 on('pluscancel', async () => { if (!(await API.cmd('/api/services/plus', {on:false}, (f, m) => { closeSheet(); say(m); }))) return; S.plus = false; save(); closeSheet(); say('Membership cancelled'); rerender(); });
 
 R.inbox = () => bar('Notifications', unread() ? `<button class="btn quiet" type="button" data-readall style="min-height:44px;padding:0 12px;font-size:14px">Mark all read</button>` : '') + `<div class="pad"><div class="list" style="margin-top:12px">${S.inbox.map(n => `<button type="button" class="row" data-note="${n.id}"><span class="main"><b>${n.read ? '' : '<i class="udot" aria-hidden="true"></i>'}${esc(n.t)}${n.read ? '' : '<span class="vh">, unread</span>'}</b><small>${esc(n.d)}</small></span></button>`).join('') || '<p class="empty">No notifications.</p>'}</div></div>${note()}`;

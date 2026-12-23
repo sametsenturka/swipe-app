@@ -158,9 +158,23 @@ document.addEventListener('click', e => { const t = e.target.closest('button,a')
   for (const [k, fn] of H) if (d[k] != null) { const r = fn(d[k], t, e); if (r !== false) return; } });
 
 /* ───────── shared screens ───────── */
+/* the basket button at the top right: the number is what is in all baskets together. On a page of one store it opens that store's
+   basket. Elsewhere, or when that store's is empty and another is not, it opens the only full one, or a list to choose from. */
+const fullCarts = () => Object.keys(S.carts).filter(id => STORES[id] && cartCount(id));
+const basketBtn = (store='') => { const L = fullCarts(), n = L.reduce((a, id) => a + cartCount(id), 0), sheetNext = !(store && (cartCount(store) || !L.length)) && L.length !== 1;
+  return `<button class="ic bskt" type="button" data-basket="${store}"${sheetNext ? ' aria-haspopup="dialog"' : ''} aria-label="Basket, ${n ? pl(n, 'item') : 'empty'}">${ico(I.express)}${n ? `<em aria-hidden="true">${n > 99 ? '99+' : n}</em>` : ''}</button>`; };
+on('basket', store => { const L = fullCarts(); if (store && (cartCount(store) || !L.length)) return go('cart/' + store); if (L.length === 1) return go('cart/' + L[0]);
+  openSheet(L.length ? `<h2 id="sheetT">Your baskets</h2><p class="body">Each store has a basket of its own.</p><div class="list">${L.map(id => { const st = STORES[id]; return `<button type="button" class="row" data-go="cart/${id}"><span class="tk" aria-hidden="true">${ico(I[st.svc])}</span><span class="main"><b>${esc(st.n)}</b><small>${SVC[st.svc].name} · ${pl(cartCount(id), 'item')}</small></span><span class="val"><b>${tl(cartSub(id))}</b></span></button>`; }).join('')}</div>`
+    : '<h2 id="sheetT">Your baskets</h2><p class="empty">Nothing here yet. What you add in a store shows up here.</p>'); });
+/* an address that leads nowhere: an old link, or an order this account does not have */
+const notFound = (title, text) => bar(title) + `<div class="pad"><p class="empty">${text}</p><button type="button" class="btn secondary full" data-go="home">Back to services</button></div>`;
+const NO_ORDER = 'This order is no longer available.';
+/* storeRow without an opening time, as there is no real one. Not changed in storeRow itself: SwipeFinance is cut from those lines. */
+const storeLine = st => storeRow(st).replace(/ · opens [^<]*/, '');
+
 const SVC_ORDER = ['food', 'express', 'market', 'ride', 'water', 'flowers'];
 R.home = () => { const lo = justFailed() || activeOrders()[0];
-  return `<div class="hdr"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div style="display:flex;align-items:flex-start;gap:8px"><a class="ic" href="/" aria-label="Back to swipe home">${ico(I.back, 2)}</a><div><span class="logo">swipe<i aria-hidden="true"></i></span>${addrBtn()}</div></div><div class="topr">${bellBtn()}</div></div>
+  return `<div class="hdr"><div style="display:flex;justify-content:space-between;align-items:flex-start"><div style="display:flex;align-items:flex-start;gap:8px"><a class="ic" href="/" aria-label="Back to swipe home">${ico(I.back, 2)}</a><div><span class="logo">swipe<i aria-hidden="true"></i></span>${addrBtn()}</div></div><div class="topr">${basketBtn()}${bellBtn()}</div></div>
   <h1 id="h1" tabindex="-1" class="vh">swipe services</h1>
   <button type="button" class="searchbtn" data-go="search">${ico(I.search)}Search food, groceries, products, rides</button>
   ${lo ? liveCard(lo) : ''}
@@ -185,14 +199,14 @@ R.store = id => { const st = STORES[id]; if (!st) return bar('Store') + '<p clas
   return genericStore(st); };
 const genericStore = st => { const cfg = SVC[st.svc]; const items = storeItems(st.id); const secs = [...new Set(items.map(i => i.sec))];
   const fav = S.favs.includes(st.id);
-  return bar(esc(st.n), `<button class="ic" type="button" data-fav="${st.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remove from saved' : 'Save store'}">${ico(I.heart)}</button><button class="ic" type="button" data-msg="Link copied" aria-label="Share">${ico(I.share)}</button>`) +
+  return bar(esc(st.n), `<button class="ic" type="button" data-fav="${st.id}" aria-pressed="${fav}" aria-label="${fav ? 'Remove from saved' : 'Save store'}">${ico(I.heart)}</button><button class="ic" type="button" data-msg="Link copied" aria-label="Share">${ico(I.share)}</button>${basketBtn(st.id)}`) +
   `<div class="shead"><div style="display:flex;gap:14px;align-items:center"><span class="lg" aria-hidden="true">${esc(st.mono || st.n.slice(0, 2))}${API.pic(st.id)}</span><div><h2 class="h" style="margin:0">${esc(st.n)}</h2><p class="body" style="margin:2px 0 0">${esc([st.cuisine, st.area].filter(Boolean).join(' · '))}</p></div></div>
   <div class="facts"><div><small>Rating</small><b>${st.rating ? '★ ' + st.rating.toFixed(1) : 'New'}</b></div><div><small>${st.pickup ? 'Ready in' : 'Delivery'}</small><b>${st.eta[0]}–${st.eta[1]} min</b></div><div><small>Fee</small><b>${st.pickup ? 'None' : fees(st).plusFree || st.fee === 0 ? 'Free' : tl0(st.fee)}</b></div></div>
-  ${st.closed ? `<p class="risk strong">Closed now. Opens ${esc(st.closed)}. You can schedule an order for later.</p>` : ''}
+  ${st.closed ? `<p class="risk strong">Closed now. You can schedule an order for later.</p>` : ''}
   ${cfg.storeExtras ? cfg.storeExtras(st) : ''}
   <div class="chips" role="group" aria-label="Menu sections" style="margin-top:16px">${secs.map(s => `<button type="button" class="chip" data-jump="${esc(s)}">${esc(s)}</button>`).join('')}</div></div>
   <div class="pad">${secs.map(s => `<div class="sh" id="sec-${esc(s).replace(/\W/g, '')}"><h2>${esc(s)}</h2></div>${items.filter(i => i.sec === s).map(itemRow).join('')}`).join('')}
-  <div class="sh"><h2>About</h2></div>${kvl([['Address', esc(st.addr || st.area || '')], ['Hours', esc(st.hours || '10:00–23:00')], st.min ? ['Minimum order', tl0(st.min) + (cfg.smallOrder ? `, or ${tl0(cfg.smallOrder)} small-order fee` : '')] : null, ['Allergens', 'Ask the store about allergens before you order; dishes may contain traces.']])}</div>
+  <div class="sh"><h2>About</h2></div>${kvl([['Address', esc(st.addr || st.area || '')], st.closed && !st.hours ? null : ['Hours', esc(st.hours || '10:00–23:00')], st.min ? ['Minimum order', tl0(st.min) + (cfg.smallOrder ? `, or ${tl0(cfg.smallOrder)} small-order fee` : '')] : null, st.svc === 'food' ? ['Allergens', 'Ask the store about allergens before you order; dishes may contain traces.'] : null])}</div>
   ${note()}${cartDock(st)}`; };
 const itemRow = it => `<div class="item"><button type="button" class="open" data-item="${it.id}" aria-haspopup="dialog"><b>${esc(it.n)}</b>${it.d ? `<small>${esc(it.d)}</small>` : ''}<span>${tl(it.price)}${it.was ? `<span class="vh">, was </span><s class="mute" style="font-weight:400;margin-left:6px">${tl(it.was)}</s>` : ''}</span>${it.pop ? ' <span class="tag">Popular</span>' : ''}${(it.tags || []).map(t => ` <span class="tag">${t}</span>`).join('')}${it.rate ? `<small>Liked by ${it.rate}%</small>` : ''}</button><span class="side">${thumb(it)}${addCtl(it)}</span></div>`;
 const cartDock = st => { const n = cartCount(st.id); if (!n) return ''; const cfg = SVC[st.svc], sub = cartSub(st.id);
@@ -239,15 +253,15 @@ RADIO.lrepl = v => { if (RL) RL.repl = v; save(); closeSheet(); rerender(); };
 on('sw', k => { const path = k.split('.'); let o = S; for (const p of path.slice(0, -1)) o = o[p]; o[path.at(-1)] = !o[path.at(-1)]; save(); rerender(); });
 
 /* basket */
-R.cart = id => { const st = STORES[id]; const cfg = SVC[st.svc]; const c = S.carts[id] || [];
+R.cart = id => { const st = STORES[id]; if (!st) return notFound('Basket', 'This basket is not available.'); const cfg = SVC[st.svc]; const c = S.carts[id] || [];
   if (!c.length) return bar('Basket') + `<div class="pad"><p class="empty">Your basket at ${esc(st.n)} is empty.</p><button type="button" class="btn secondary full" data-go="store/${id}">Back to ${esc(st.n)}</button></div>${note()}`;
   const f = fees(st), tot = f.sub + f.del + f.small + f.service + f.bag + f.dep - f.off;
   return bar('Basket') + `<div class="pad"><h2 class="h">${esc(st.n)}</h2><p class="body">${pl(cartCount(id), 'item')} · ${st.pickup ? 'Pickup' : 'Delivery to ' + (cfg.recipient ? 'the recipient' : esc(ADDR().label))}</p>
   <div class="list">${c.map(l => { const it = ITEMS[l.item]; const o = Object.entries(l.opts || {}).map(([g, v]) => [].concat(v).join(', ')).filter(Boolean).join(' · ');
-    return `<div class="line"><span class="main"><b>${esc(it.n)}</b>${o ? `<small>${esc(o)}</small>` : ''}${l.note ? `<small>Note: ${esc(l.note)}</small>` : ''}${cfg.replacements ? `<button type="button" class="btn quiet" data-lrepl="${esc(l.k)}" data-s="${id}" aria-haspopup="dialog" aria-label="If ${esc(lcf(it.n))} is out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}; change" style="min-height:44px;padding:0 12px;font-size:13px;margin-top:6px">If out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}</button>` : ''}</span><div class="qty"><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="-1" aria-label="Remove one ${esc(lcf(it.n))}">${ico(l.q > 1 ? I.minus : I.x, 2)}</button><output aria-label="${l.q} in basket">${l.q}</output><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="1" aria-label="Add one more ${esc(lcf(it.n))}">${ico(I.plus, 2)}</button></div><span class="pr">${tl(unitPrice(l) * l.q)}</span></div>`; }).join('')}</div>
+    return `<div class="line"><span class="main"><b>${esc(it.n)}</b>${o ? `<small>${esc(o)}</small>` : ''}${l.note ? `<small>Note: ${esc(l.note)}</small>` : ''}</span><div class="qty"><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="-1" aria-label="Remove one ${esc(lcf(it.n))}">${ico(l.q > 1 ? I.minus : I.x, 2)}</button><output aria-label="${l.q} in basket">${l.q}</output><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="1" aria-label="Add one more ${esc(lcf(it.n))}">${ico(I.plus, 2)}</button></div><span class="pr">${tl(unitPrice(l) * l.q)}</span>${cfg.replacements ? `<span class="under"><button type="button" class="btn quiet" data-lrepl="${esc(l.k)}" data-s="${id}" aria-haspopup="dialog" aria-label="If ${esc(lcf(it.n))} is out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}; change" style="min-height:44px;padding:0 12px;font-size:13px">If out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}</button></span>` : ''}</div>`; }).join('')}</div>
   ${cfg.cartExtras ? cfg.cartExtras(st) : ''}
   ${st.min && f.sub < st.min ? `<p class="risk">${cfg.smallOrder ? `Below the ${tl0(st.min)} minimum: a ${tl0(cfg.smallOrder)} small-order fee applies, or add ${tl(st.min - f.sub)} more.` : `The minimum order here is ${tl0(st.min)}. Add ${tl(st.min - f.sub)} more to continue.`}</p>` : ''}
-  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], st.pickup ? ['Pickup', 'Free'] : ['Delivery', f.plusFree ? 'Free with swipe+' : tl(f.del)], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), offRow(st.n, f.off), ['Total', tl(tot), 1]])}${f.offGap ? `<p class="body gain" style="margin-top:8px">Add ${tl(f.offGap)} more for ${st.deal.pct}% off your items.</p>` : ''}
+  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], st.pickup ? ['Pickup', 'Free'] : ['Delivery', f.plusFree ? 'Free with swipe+' : f.del ? tl(f.del) : 'Free'], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), offRow(st.n, f.off), ['Total', tl(tot), 1]])}${f.offGap ? `<p class="body gain" style="margin-top:8px">Add ${tl(f.offGap)} more for ${st.deal.pct}% off your items.</p>` : ''}
   ${!S.plus && cfg.plusFreeOver != null && st.fee ? `<p class="body" style="margin-top:12px">With swipe+ delivery is free on orders over ${tl0(cfg.plusFreeOver)}. <button type="button" class="btn quiet" data-go="plus" style="min-height:44px;padding:0 12px;font-size:14px;margin-left:4px">See swipe+</button></p>` : ''}
   <button type="button" class="btn secondary full" data-go="store/${id}" style="margin-top:12px">Add more items</button></div>${note()}
   <div class="dock"><button type="button" class="btn primary" data-go="checkout/${id}"${st.min && f.sub < st.min && !cfg.smallOrder ? ' disabled aria-describedby="minWhy"' : ''}>Go to checkout</button>${st.min && f.sub < st.min && !cfg.smallOrder ? '<span class="vh" id="minWhy">Minimum order not reached</span>' : ''}</div>`; };
@@ -258,7 +272,7 @@ const depRow = v => v ? ['Bottle deposit', tl(v)] : null;
 
 /* checkout: shared shape, services add their own blocks */
 let CO = {};
-R.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc]; if (!cartCount(id)) { location.replace('#cart/' + id); return ''; }
+R.checkout = id => { const st = STORES[id]; if (!st) return notFound('Checkout', 'This basket is not available.'); const cfg = SVC[st.svc]; if (!cartCount(id)) { location.replace('#cart/' + id); return ''; }
   CO = CO.store === id ? CO : {store:id, when:st.closed ? 'later' : 'now', slot:null, tip:cfg.tips ? cfg.tips[1] : 0, promo:'', promoOk:null, mode:st.pickup ? 'pickup' : 'delivery', dropoff:'door', extra:{}};
   const f = fees(st); const [promo, off] = oneOff(f); const del = CO.mode === 'pickup' ? 0 : f.del;
   const tot = f.sub + del + f.small + f.service + f.bag + f.dep + (CO.tip || 0) - promo - off;
@@ -275,7 +289,7 @@ R.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc]; if (!cartCo
   <div class="sh"><h2>Payment</h2></div><div role="radiogroup" aria-label="Payment">${PAYS().filter(p => p[0] !== 'door' || cfg.payAtDoor).map(([k, l, s]) => radio('pay', k, S.pay, l, s)).join('')}</div>
   <p class="err" id="payErr" hidden></p>
   <div class="field" style="margin-top:8px"><label for="promo">Promo code</label><div style="display:flex;gap:8px"><input id="promo" class="inp" autocomplete="off" autocapitalize="characters" value="${esc(CO.promo)}" aria-describedby="promoErr"><button type="button" class="btn secondary" id="promoGo">Apply</button></div><p class="err" id="promoErr" hidden></p>${CO.promoOk ? `<p class="body gain" style="margin:6px 0 0">${off ? `${esc(st.n)}’s ${st.deal.pct}% offer takes off more, so it is used instead. Your code stays unused for another order.` : `${esc(CO.promoOk.l)} applied`}</p>` : '<span class="hint" style="margin-top:6px">Try SWIPE50 for ₺50 off your first order in this service.</span>'}</div>
-  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], CO.mode === 'pickup' ? null : ['Delivery', f.plusFree ? 'Free with swipe+' : tl(del)], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), CO.tip ? ['Tip', tl(CO.tip)] : null, promo ? ['Promo', '−' + tl(promo)] : null, offRow(st.n, off), ['Total', tl(tot), 1]])}
+  <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], CO.mode === 'pickup' ? null : ['Delivery', f.plusFree ? 'Free with swipe+' : del ? tl(del) : 'Free'], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), CO.tip ? ['Tip', tl(CO.tip)] : null, promo ? ['Promo', '−' + tl(promo)] : null, offRow(st.n, off), ['Total', tl(tot), 1]])}
   ${S.pay === 'balance' ? `<p class="body" style="margin-top:8px">You earn ${Math.floor(tot * (S.plus ? 0.05 : 0.02))} points with this order.</p>` : ''}
   ${cfg.legal ? `<p class="body" style="margin-top:8px">${cfg.legal}</p>` : ''}</div>${note()}${dock}`; };
 const defaultSlots = st => { const out = []; for (let d = 0; d < 2; d++) for (const h of [12, 14, 16, 18, 20, 22]) { const past = d === 0 && h <= +hm(NOW()).slice(0, 2) + 1; out.push([d + '-' + h, dayLabel(d) === 'Today' ? 'Today' : 'Tomorrow', `${h}:00–${h + 1}:00`, past]); } return out.map(([v, a, b, dis]) => [v, b, a, dis]); };
@@ -284,7 +298,7 @@ on('when', v => { CO.when = v; if (v === 'now') CO.slot = null; rerender(); });
 on('slot', v => { CO.slot = v; rerender(); });
 on('tip', v => { CO.tip = +v; rerender(); });
 RADIO.drop = v => { CO.dropoff = v; rerender(); };
-after.checkout = id => { const st = STORES[id]; const cfg = SVC[st.svc];
+after.checkout = id => { const st = STORES[id]; if (!st) return; const cfg = SVC[st.svc];
   $('promo')?.addEventListener('input', e => { CO.promo = e.target.value.toUpperCase(); });
   $('promoGo')?.addEventListener('click', () => { const v = CO.promo.trim(); if (!v) return showErr('promo', 'Enter a code.'); if (v !== 'SWIPE50') { CO.promoOk = null; return showErr('promo', 'This code is not valid or has expired.'); } if (S.orders.some(o => o.svc === st.svc && o.promo && o.srv?.status !== 'rejected')) return showErr('promo', 'This code is for your first order in this service.'); CO.promoOk = {v:50, l:'₺50 off'}; rerender(); });
   cfg.afterCheckout && cfg.afterCheckout(st);
@@ -318,7 +332,7 @@ R.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return bar(
   ${!done && (!o.sched || o.srv && o.srv.status !== 'placed') ? `<ol class="tl">${(o.srv ? realStages(o) : cfg.stages).map((s, i) => `<li class="${i <= st ? 'done' : ''}"><b>${s[0]}</b><small>${i < st ? 'Done' : i === st ? 'Now' : 'Next'}</small></li>`).join('')}</ol>` : ''}
   ${packCard(o)}${outNote(o)}${cfg.trackExtras ? cfg.trackExtras(o, st) : ''}
   <div class="sh"><h2>${esc(o.title)}</h2></div>${kvl([['Order number', o.id], ...(o.lines || []).map(l => [esc(l.q + ' × ' + ITEMS[l.item].n), tl(unitPrice(l) * l.q)]), o.del ? ['Delivery', tl(o.del)] : null, o.fees ? ['Fees', tl(o.fees)] : null, depRow(o.deposit), o.tip ? ['Tip', tl(o.tip)] : null, o.promo ? ['Promo', '−' + tl(o.promo)] : null, offRow(o.title, o.off), ...outRows(o), ['Paid with', PAYS().find(p => p[0] === o.pay)[1]], ['Total', tl(nowTotal(o)), 1]])}
-  ${done && !orderOff(o) ? `<div class="dock2"><button type="button" class="btn secondary" data-go="help/${o.id}">Report a problem</button>${o.rated ? '' : `<button type="button" class="btn primary" data-go="rate/${o.id}">Rate order</button>`}</div>` : ''}
+  ${done && !orderOff(o) ? `<div class="dock2"><button type="button" class="btn secondary" data-go="help/${o.id}">Report<span class="vh"> a problem</span></button>${o.rated ? '' : `<button type="button" class="btn primary" data-go="rate/${o.id}">Rate order</button>`}</div>` : ''}
   ${(o.srv ? o.srv.status === 'placed' : !done && (st === 0 || o.sched)) ? `<button type="button" class="btn secondary full" id="cancelBtn" aria-haspopup="dialog" style="margin-top:16px">Cancel order</button>` : ''}
   ${done && o.lines ? `<button type="button" class="btn quiet full" data-reorder="${o.id}" style="margin-top:8px">Order again</button>` : ''}</div>${note()}`; };
 after.track = id => { const o = S.orders.find(x => x.id === id); if (!o) return; if (SVC[o.svc].trackView) return SVC[o.svc].afterTrack(o); let last = orderStage(o);
@@ -330,7 +344,7 @@ on('reorder', id => { const o = S.orders.find(x => x.id === id); o.lines.forEach
 
 /* rating */
 let RT = {};
-R.rate = id => { const o = S.orders.find(x => x.id === id); const cfg = SVC[o.svc]; RT = RT.id === id ? RT : {id, s:0, c:0, tags:[], items:{}};
+R.rate = id => { const o = S.orders.find(x => x.id === id); if (!o) return notFound('Rate your order', NO_ORDER); const cfg = SVC[o.svc]; RT = RT.id === id ? RT : {id, s:0, c:0, tags:[], items:{}};
   const starRow = (k, label) => `<div class="field"><span class="lbl" id="l-${k}">${label}</span><div class="stars" role="radiogroup" aria-labelledby="l-${k}">${[1, 2, 3, 4, 5].map(n => `<button type="button" role="radio" data-star="${k}" data-n="${n}" aria-checked="${RT[k] >= n}" aria-label="${n} star${n > 1 ? 's' : ''}">${ico(I.star)}</button>`).join('')}</div></div>`;
   return bar('Rate your order') + `<div class="pad"><h2 class="h">How was ${esc(o.title)}?</h2><p class="body">Ratings are public without your name. Tips can still be changed for an hour.</p>
   ${starRow('s', cfg.rateStore || 'The store')}${o.mode !== 'pickup' && cfg.rateCourier !== false ? starRow('c', 'The courier') : ''}
@@ -341,11 +355,11 @@ R.rate = id => { const o = S.orders.find(x => x.id === id); const cfg = SVC[o.sv
 on('star', (k, t) => { RT[k] = +t.dataset.n; rerender(); });
 on('rtag', v => { const i = RT.tags.indexOf(v); i < 0 ? RT.tags.push(v) : RT.tags.splice(i, 1); rerender(); });
 on('ritem', (k, t) => { RT.items[k] = +t.dataset.v; rerender(); });
-after.rate = id => { $('rateGo').addEventListener('click', () => { if (!RT.s) return showErr('rate', 'Choose stars for the store first.'); const o = S.orders.find(x => x.id === id); o.rated = {...RT, txt:$('rTxt').value}; save(); RT = {}; say('Thanks, your rating was sent'); go('track/' + id); }); };
+after.rate = id => { $('rateGo')?.addEventListener('click', () => { if (!RT.s) return showErr('rate', 'Choose stars for the store first.'); const o = S.orders.find(x => x.id === id); o.rated = {...RT, txt:$('rTxt').value}; save(); RT = {}; say('Thanks, your rating was sent'); go('track/' + id); }); };
 
 /* help: report an issue per item, instant refund to balance (Uber Eats / Getir style) */
 let HP = {};
-R.help = id => { const o = S.orders.find(x => x.id === id); HP = HP.id === id ? HP : {id, kind:null, items:{}};
+R.help = id => { const o = S.orders.find(x => x.id === id); if (!o) return notFound('Help with this order', NO_ORDER); HP = HP.id === id ? HP : {id, kind:null, items:{}};
   if (o.srv && o.srv.status !== 'delivered') return helpLater(o);
   const kinds = SVC[o.svc].helpKinds || [['missing', 'Missing item'], ['wrong', 'Wrong item'], ['quality', 'Quality or damaged'], ['late', 'Very late'], ['other', 'Something else']];
   return bar('Help with this order') + `<div class="pad"><h2 class="h">What went wrong?</h2><p class="body">${esc(o.title)} · ${o.id}</p><div role="radiogroup" aria-label="Problem">${kinds.map(([k, l]) => radio('hk', k, HP.kind, l)).join('')}</div>

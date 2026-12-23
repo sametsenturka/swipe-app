@@ -35,7 +35,7 @@ addStore({id:'c-flora', svc:'flowers', n:'Atelier Flora', mono:'AF', cuisine:'Fl
 let GF = {who:'', occ:'', max:''};
 const OCC = [['birthday', 'Birthday'], ['love', 'Love'], ['anniversary', 'Anniversary'], ['thanks', 'Thank you'], ['newhome', 'New home'], ['getwell', 'Get well'], ['sorry', 'Sorry']];
 R.flowers = () => { const st = STORES['c-flora']; const L = storeItems('c-flora').filter(i => (!GF.occ || i.occ.includes(GF.occ)) && (!GF.max || i.price <= +GF.max)); const cut = +hm(NOW()).slice(0, 2) < 17;
-  return bar('Flowers', `<button class="ic" type="button" data-go="cart/c-flora" aria-label="Basket, ${cartCount('c-flora')} items">${ico(I.express)}</button>`) + `<div class="pad">
+  return bar('Flowers', basketBtn('c-flora')) + `<div class="pad">
   <p class="body" style="margin-top:12px">${cut ? 'Order before 17:00 for delivery today.' : 'Same-day orders closed at 17:00. Delivery from tomorrow morning.'}</p>
   <div class="card"><small>Gift finder</small><b>Find the right gift</b>
   <div class="field" style="margin-top:8px"><span class="lbl" id="occl">Occasion</span><div class="wrapchips" role="group" aria-labelledby="occl">${OCC.map(([k, l]) => `<button type="button" class="chip" data-gocc="${k}" aria-pressed="${GF.occ === k}">${l}</button>`).join('')}</div></div>
