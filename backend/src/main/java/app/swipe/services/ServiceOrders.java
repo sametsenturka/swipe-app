@@ -76,6 +76,7 @@ public class ServiceOrders {
     Map<String, Object> extra = p.extra() == null ? Map.of() : p.extra();
     int empties = "water".equals(st.svc()) ? empties(extra.get("empties")) : 0;
     Gift gift = "flowers".equals(st.svc()) ? gift(extra) : new Gift(null, null, null, null, false);
+    if (p.lines() != null) catalog.hold(p.lines().stream().map(Pricing.Line::item).filter(java.util.Objects::nonNull).toList());
     Pricing.Quote q = pricing.quote(cfg, st, p.lines(), mode, p.tip(), promo, plus, empties);
     if (p.total() != null && q.total().subtract(p.total()).abs().compareTo(new BigDecimal("0.01")) > 0) {
       throw new ApiException(HttpStatus.CONFLICT, "price_changed", "pay",

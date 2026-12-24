@@ -11,6 +11,8 @@ spring:
       maximum-pool-size: ${DB_POOL:5}
   flyway:
     enabled: true
+    # work done side by side: a branch may bring a lower number (V21, V22) after a higher one is live
+    out-of-order: true
   jackson:
     default-property-inclusion: always
 

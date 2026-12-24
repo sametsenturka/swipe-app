@@ -19,7 +19,7 @@ class StoreOfferTest {
 
   static Pricing.Quote quote(Catalog.Store st, String price, int q, String promo, String tip) {
     Catalog one = new Catalog(null, null) {
-      @Override public Item item(String id) { return new Item(id, "s", "Burger", bd(price), null, null, false, JsonNodeFactory.instance.arrayNode(), false); }
+      @Override public Item item(String id) { return new Item(id, "s", "Burger", bd(price), null, null, false, 100, JsonNodeFactory.instance.arrayNode(), false); }
     };
     return new Pricing(one).quote(FOOD, st, List.of(new Pricing.Line("a", "x", q, Map.of(), "", null)), "delivery", bd(tip), promo == null ? null : bd(promo), false, 0);
   }

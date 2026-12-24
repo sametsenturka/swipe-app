@@ -26,7 +26,7 @@ class PackagesTest {
     Catalog shelf = new Catalog(null, null) {
       @Override public Item item(String id) {
         Object[] x = items.get(Integer.parseInt(id));
-        return new Item(id, "m-market", "Item " + id, (BigDecimal) x[1], (String) x[0], null, false, new ObjectMapper().createArrayNode(), false);
+        return new Item(id, "m-market", "Item " + id, (BigDecimal) x[1], (String) x[0], null, false, 100, new ObjectMapper().createArrayNode(), false);
       }
     };
     List<Pricing.Line> lines = new ArrayList<>();
