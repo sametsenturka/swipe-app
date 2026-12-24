@@ -1,8 +1,8 @@
 # Veritabanı trigger standartları
 
-swipe'ın Postgres veritabanında (Neon, `swipe`) trigger ne zaman, nasıl yazılır; şu an hangileri var ve neden. Kod: `V20__triggers.sql`. Testler: `TriggersTest`.
+swipe'ın Postgres veritabanında (Neon, `swipe`) trigger ne zaman, nasıl yazılır; şu an hangileri var ve neden. Kod: `V20__triggers.sql`, stok için `V23__stock.sql`. Testler: `TriggersTest`, `StockTest`.
 
-**Temel ilke: iş kuralını servis uygular, veritabanı onu bozdurmaz.** Trigger'lar yalnızca reddeder, denetler veya kaydeder. Para hareket ettirmez, siparişi ilerletmez, bildirim göndermez. Bunları yapan kod Java'dadır ve okuyan herkes orada görür.
+**Temel ilke: iş kuralını servis uygular, veritabanı onu bozdurmaz.** Trigger'lar yalnızca reddeder, denetler veya kaydeder. Para hareket ettirmez, siparişi ilerletmez, bildirim göndermez. Bunları yapan kod Java'dadır ve okuyan herkes orada görür. **Tek istisna stoktur (V23):** sayı, elle çalıştırılan SQL dahil her yoldan sipariş satırlarıyla birlikte değişsin diye trigger'da düşer ve geri gelir.
 
 ## Ne zaman trigger?
 
@@ -22,14 +22,14 @@ Sırayla sor, ilk "evet"te dur:
 | No | Kural |
 | --- | --- |
 | TR1 | **Adlar.** Trigger: `<tablo>_<kural>_trg`. Fonksiyon: `tf_<kural>`. Hata mesajında trigger'ın adı `constraint` alanında gelir. |
-| TR2 | **Yalnızca reddet, denetle, kaydet.** Trigger başka bir iş tablosunu değiştirmez. Aynı satırda bir alanı değiştirmesine ancak güvenlik gerektirdiğinde izin var (bugün tek örnek: `token_version`). |
+| TR2 | **Yalnızca reddet, denetle, kaydet.** Trigger başka bir iş tablosunu değiştirmez (istisna: `items.stock`). Aynı satırda bir alanı değiştirmesine ancak güvenlik gerektirdiğinde izin var (bugün tek örnek: `token_version`). |
 | TR3 | **`set search_path from current`** her fonksiyonda zorunlu. `security definer` kullanılmaz. |
 | TR4 | **Dar tetikle.** `update of <sütun>` ve `when (old.x is distinct from new.x)` yaz; ilgisiz güncellemeler fonksiyonu hiç çağırmasın. |
 | TR5 | **Zamanı doğru seç.** Reddeden veya satırı düzelten: `before`. Kaydeden: `after`. Birkaç satırın toplamına bakan: `constraint trigger ... deferrable initially deferred`, yani commit anında. |
 | TR6 | **Ucuz olsun.** Satır başına en fazla birkaç indeksli okuma. Tablo taraması, döngüyle sorgu, ağ çağrısı, `pg_sleep` yok. |
 | TR7 | **Hata kodu.** Geçmişi değiştirme `restrict_violation` (23001), diğerleri `check_violation` (23514). Mesajda kişisel veri olmaz. |
 | TR8 | **Kullanıcıya mesajı servis verir.** Servis aynı kuralı önce kendisi kontrol eder ve 409/422 döner. Trigger'a takılmak kodda hata demektir: 500 döner, transaction geri alınır. |
-| TR9 | **Trigger zinciri yok.** Bir trigger başka bir trigger'ı tetikleyecek yazma yapmaz. İstisna: `audit_log`'a ekleme. Aynı olaya bağlı trigger'lar ada göre alfabetik çalışır; sıraya güvenme. |
+| TR9 | **Trigger zinciri yok.** Bir trigger başka bir trigger'ı tetikleyecek yazma yapmaz. İstisna: `audit_log`'a ekleme ve `items.stock`. Aynı olaya bağlı trigger'lar ada göre alfabetik çalışır; sıraya güvenme. |
 | TR10 | **Yalnızca Flyway ile.** Neon SQL editöründe trigger oluşturulmaz, değiştirilmez, `disable trigger` yapılmaz. Uygulanmış migration değiştirilmez; yenisi yazılır. |
 | TR11 | **Test.** Her trigger için: reddettiği, izin verdiği, hesap silinirken (`on delete cascade / set null`) ne olduğu. |
 | TR12 | **Eklemeden önce canlı veriyi salt okuma sorgusuyla denetle.** Kurala uymayan eski satır varsa önce o çözülür. |
@@ -44,6 +44,8 @@ Sırayla sor, ilk "evet"te dur:
 | **Defter tutar** `_adds_up_trg` (commit anında) | `accounts`, `ledger_entries` | Defter kaydı olmadan bakiye değişmesi; önceki kayıttan devam etmeyen defter kaydı |
 | **Durum yalnızca var olan adımları atar** `_status_steps_trg` | `service_orders`, `invest_orders`, `role_applications` | Teslim edilmiş siparişin yeniden açılması, iptal edilmiş emrin gerçekleşmesi, kararın geri alınması |
 | **Yetki değişikliği yazılır** `_audit_trg`, `_audit_new_trg` | `users.role`, `stores.owner_id`, `market_sellers.owner_id` | SQL ile verilen rolün veya mağaza sahibinin iz bırakmaması. `admin_actions` yalnızca paneldeki işlemleri tutar |
+| **Sipariş stoktan düşer** `_stock_taken_trg` | `service_order_lines` (`insert`) | Stokta olandan fazlasının satılması. `items.stock` ayrıca `check (stock >= 0)` ile korunur |
+| **İptal ve ret stoğu geri koyar** `_stock_returned_trg` | `service_orders.status` | İptal edilen siparişin ürününün satılmış sayılması. Satıcının "stokta yok" dediği satır geri gelmez |
 | **Yeni şifre eski oturumları kapatır** `_password_ends_sessions_trg` | `users` | Şifre SQL ile değiştirilince eski oturumların açık kalması |
 
 Sipariş adımları: `placed` → `accepted`, `rejected`, `cancelled`, `delivered` (yalnızca eski ve örnek siparişler) · `accepted` → `ready`, `rejected` · `ready` → `picked_up`, `delivered` (gel-al) · `picked_up` → `delivered`, `undelivered`. Kimin, hangi siparişte bu adımı atabileceğine servis karar verir.
@@ -56,6 +58,16 @@ from audit_log order by id desc limit 50;
 ```
 
 `client` bağlantının kendi bildirdiği addır (uygulama, `psql`, Neon editörü). İpucu verir, kanıt değildir.
+
+### Stok
+
+```sql
+select id, name, stock, sold_out from items where id = 'f1';
+update items set stock = 0 where id = 'f1';   -- sayfada "Sold out", sipariş reddedilir
+update items set stock = 50 where id = 'f1';  -- yeniden satışta
+```
+
+`sold_out`, stok olsa bile satışı durduran ayrı bir düğmedir. Servis stoğu siparişten önce kendisi kontrol eder (422, "... is sold out.") ve satırları id sırasıyla kilitler (`Catalog.hold`), bu yüzden son ürünü iki müşteri birden alamaz. Teslim edilemeyen (`undelivered`) siparişin ürünü stoğa dönmez. Örnek hesapların geçmişi (`swipe.edit_history`) stoktan düşmez.
 
 ## Yeni bir sipariş durumu veya adımı eklemek
 

@@ -42,10 +42,11 @@ public class Pricing {
     for (Line l : lines) {
       Catalog.Item it = catalog.item(l.item());
       if (!it.storeId().equals(st.id())) throw ApiException.invalid("cart", it.name() + " is not sold by " + st.name() + ".");
-      if (it.soldOut()) throw ApiException.invalid("cart", it.name() + " is sold out.");
+      if (it.soldOut() || it.stock() == 0) throw ApiException.invalid("cart", it.name() + " is sold out.");
       if (l.q() <= 0 || l.q() > 99) throw ApiException.invalid("cart", "Check the quantity of " + it.name() + ".");
       perItem.merge(it.id(), l.q(), Integer::sum);
       if (it.maxQty() != null && perItem.get(it.id()) > it.maxQty()) throw ApiException.invalid("cart", "Up to " + it.maxQty() + " per order");
+      if (perItem.get(it.id()) > it.stock()) throw ApiException.invalid("cart", "Only " + it.stock() + " of " + it.name() + " left.");
       priced.add(new PricedLine(l, it, unitPrice(it, l.opts())));
     }
     BigDecimal sub = sum(priced);

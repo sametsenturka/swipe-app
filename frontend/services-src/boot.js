@@ -19,3 +19,14 @@ if (new URLSearchParams(location.search).get('demo') === 'full' && !S.orders.len
     {id:'R-100300', svc:'ride', store:null, title:'Ride to Work', total:265, at:NOW() - 20000, pay:'balance', mode:'ride', sched:null, status:'placed', stageMs:600000, extra:{type:'swipe', from:'Current location', to:'Work', stops:[], km:11.2, pin:'7302', driver:{n:'Murat', car:'Toyota Corolla, grey', plate:'34 SWP 271', r:4.92, trips:'3,410'}}}];
   S.orders[0].stageMs = 600000; save(); }
 render(true);
+/* How many of each item are left. Asked again whenever a page opens or the tab comes back, so what sold out meanwhile shows as sold out. */
+let stockSeen = '';
+async function loadStock() {
+  if (!API.online) return;
+  let left; try { left = await API.req('GET', '/api/catalog/stock'); } catch (e) { return; } // the server checks again when the order is placed
+  const seen = JSON.stringify(left); if (seen === stockSeen) return; stockSeen = seen;
+  Object.values(ITEMS).forEach(it => { if (it.id in left) { it.stock = left[it.id]; it.out = it.stock ? 0 : 1; } });
+  if (!sheet.classList.contains('on') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) rerender(); // never while someone types
+}
+addEventListener('hashchange', loadStock); document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStock(); });
+API.whenReady().then(loadStock);

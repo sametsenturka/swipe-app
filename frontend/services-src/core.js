@@ -67,7 +67,7 @@ const STORES = {};   // store id -> store
 const ITEMS = {};    // item id -> item
 const addStore = s => { STORES[s.id] = s; (s.items || []).forEach(it => { it.store = s.id; ITEMS[it.id] = it; }); delete s.items; };
 const storeItems = id => Object.values(ITEMS).filter(i => i.store === id);
-const isOpen = st => !st.closed;
+const isOpen = st => !st.closed; const maxOf = it => it.out ? 0 : Math.min(it.max || Infinity, it.stock ?? Infinity), limitMsg = it => it.out ? `${it.n} is sold out` : maxOf(it) === it.max ? `Up to ${it.max} per order` : `Only ${it.stock} left`, few = it => !it.out && it.stock <= 5 ? `<small>Only ${it.stock} left</small>` : ''; /* stock: from the server, see boot.js */
 
 /* ───────── cart ───────── */
 const cartOf = id => S.carts[id] || (S.carts[id] = []);
@@ -76,8 +76,8 @@ const unitPrice = l => { const it = ITEMS[l.item]; let p = it.price; for (const 
 const cartCount = id => (S.carts[id] || []).reduce((a, l) => a + l.q, 0);
 const cartSub = id => (S.carts[id] || []).reduce((a, l) => a + unitPrice(l) * l.q, 0);
 const qtyIn = (store, item) => (S.carts[store] || []).filter(l => l.item === item).reduce((a, l) => a + l.q, 0);
-const addLine = (itemId, q=1, opts={}, note='') => { const it = ITEMS[itemId], c = cartOf(it.store), k = lineKey(itemId, opts, note); const l = c.find(x => x.k === k);
-  if (l) l.q += q; else c.push({k, item:itemId, q, opts, note, repl:replOf(S.repl)}); if (it.max) { const tot = qtyIn(it.store, itemId); if (tot > it.max) { (l || c[c.length - 1]).q -= tot - it.max; say(`Up to ${it.max} per order`); } } save(); };
+const addLine = (itemId, q=1, opts={}, note='') => { const it = ITEMS[itemId], n = Math.max(0, Math.min(q, maxOf(it) - qtyIn(it.store, itemId))); if (n < q) say(limitMsg(it)); if (!n) return 0; const c = cartOf(it.store), k = lineKey(itemId, opts, note), l = c.find(x => x.k === k);
+  if (l) l.q += n; else c.push({k, item:itemId, q:n, opts, note, repl:replOf(S.repl)}); save(); return n; };
 const setQty = (store, k, q) => { const c = cartOf(store), l = c.find(x => x.k === k); if (!l) return; l.q = q; if (q <= 0) c.splice(c.indexOf(l), 1); if (!c.length) delete S.carts[store]; save(); };
 const stepItem = (itemId, d) => { const it = ITEMS[itemId]; const c = cartOf(it.store); const l = [...c].reverse().find(x => x.item === itemId);
   if (d > 0) return addLine(itemId, 1); if (l) setQty(it.store, l.k, l.q - 1); };
@@ -208,7 +208,7 @@ const genericStore = st => { const cfg = SVC[st.svc]; const items = storeItems(s
   <div class="pad">${secs.map(s => `<div class="sh" id="sec-${esc(s).replace(/\W/g, '')}"><h2>${esc(s)}</h2></div>${items.filter(i => i.sec === s).map(itemRow).join('')}`).join('')}
   <div class="sh"><h2>About</h2></div>${kvl([['Address', esc(st.addr || st.area || '')], st.closed && !st.hours ? null : ['Hours', esc(st.hours || '10:00–23:00')], st.min ? ['Minimum order', tl0(st.min) + (cfg.smallOrder ? `, or ${tl0(cfg.smallOrder)} small-order fee` : '')] : null, st.svc === 'food' ? ['Allergens', 'Ask the store about allergens before you order; dishes may contain traces.'] : null])}</div>
   ${note()}${cartDock(st)}`; };
-const itemRow = it => `<div class="item"><button type="button" class="open" data-item="${it.id}" aria-haspopup="dialog"><b>${esc(it.n)}</b>${it.d ? `<small>${esc(it.d)}</small>` : ''}<span>${tl(it.price)}${it.was ? `<span class="vh">, was </span><s class="mute" style="font-weight:400;margin-left:6px">${tl(it.was)}</s>` : ''}</span>${it.pop ? ' <span class="tag">Popular</span>' : ''}${(it.tags || []).map(t => ` <span class="tag">${t}</span>`).join('')}${it.rate ? `<small>Liked by ${it.rate}%</small>` : ''}</button><span class="side">${thumb(it)}${addCtl(it)}</span></div>`;
+const itemRow = it => `<div class="item"><button type="button" class="open" data-item="${it.id}" aria-haspopup="dialog"><b>${esc(it.n)}</b>${it.d ? `<small>${esc(it.d)}</small>` : ''}<span>${tl(it.price)}${it.was ? `<span class="vh">, was </span><s class="mute" style="font-weight:400;margin-left:6px">${tl(it.was)}</s>` : ''}</span>${it.pop ? ' <span class="tag">Popular</span>' : ''}${(it.tags || []).map(t => ` <span class="tag">${t}</span>`).join('')}${it.rate ? `<small>Liked by ${it.rate}%</small>` : ''}${few(it)}</button><span class="side">${thumb(it)}${addCtl(it)}</span></div>`;
 const cartDock = st => { const n = cartCount(st.id); if (!n) return ''; const cfg = SVC[st.svc], sub = cartSub(st.id);
   return `<div class="dock" style="flex-direction:column">${st.min && cfg.minBar ? `<div class="mincart">${sub >= st.min ? 'Minimum reached' : `Add ${tl(st.min - sub)} more to reach the ${tl0(st.min)} minimum`}<div class="bt"><i style="width:${Math.min(100, sub / st.min * 100)}%;background:var(--ink)"></i></div></div>` : ''}<button type="button" class="btn primary full cartbtn" data-go="cart/${st.id}"><span>${pl(n, 'item')}</span>View basket<b>${tl(sub)}</b></button></div>`; };
 
@@ -218,19 +218,19 @@ const itemSheet = id => { const it = ITEMS[id]; const st = STORES[it.store]; con
       ${g.c.map(([l, p]) => { const on = multi ? (sel[g.n] || []).includes(l) : sel[g.n] === l; return multi ? `<label class="check" style="border-bottom:1px solid var(--line);margin:0"><input type="checkbox" data-og="${esc(g.n)}" data-ov="${esc(l)}"${on ? ' checked' : ''}><span style="flex:1">${esc(l)}</span><span class="mute">${p ? '+' + tl(p) : ''}</span></label>` : `<button type="button" class="opt" role="radio" data-og="${esc(g.n)}" data-ov="${esc(l)}" aria-checked="${on}"><span class="rd" aria-hidden="true"></span><span style="flex:1">${esc(l)}</span><span class="mute">${p ? '+' + tl(p) : ''}</span></button>`; }).join('')}<p class="err" id="og-${esc(g.n).replace(/\W/g, '')}Err" hidden></p></fieldset>`; }).join('');
     const unit = unitPrice({item:id, opts:sel});
     openSheet(`${API.pic(it.id) ? `<span class="shot" aria-hidden="true">${API.pic(it.id)}</span>` : ''}<h2 id="sheetT">${esc(it.n)}</h2><p class="body" style="margin:4px 0 0">${esc(it.d || '')}</p>
-      ${it.info ? kvl(it.info) : ''}${it.age ? '<p class="risk strong">Age 18 and over. The courier checks ID at the door and takes the item back if it cannot be checked.</p>' : ''}${groups}
+      ${it.info ? kvl(it.info) : ''}${it.age ? '<p class="risk strong">Age 18 and over. The courier checks ID at the door and takes the item back if it cannot be checked.</p>' : ''}${it.out ? '<p class="risk strong">Sold out.</p>' : few(it)}${groups}
       ${cfg.itemNote !== false ? `<div class="field" style="margin-top:16px"><label for="iNote">Note for the store</label><input id="iNote" class="inp" maxlength="80" placeholder="${cfg.notePh || 'For example: no onions'}" autocomplete="off"></div>` : ''}
       <div style="display:flex;gap:8px;align-items:center;margin-top:16px"><div class="stepper" style="flex:none;width:150px"><button type="button" id="iMinus" aria-label="One fewer">−</button><output id="iQ" aria-live="polite">1</output><button type="button" id="iPlus" aria-label="One more">+</button></div>
-      <button type="button" class="btn primary" style="flex:1" id="iAdd">Add · <span id="iTot">${tl(unit)}</span></button></div>`);
+      <button type="button" class="btn primary" style="flex:1" id="iAdd"${it.out ? ' disabled' : ''}>Add · <span id="iTot">${tl(unit)}</span></button></div>`);
     let q = 1; const upd = () => { $('iQ').textContent = q; $('iTot').textContent = tl(unitPrice({item:id, opts:sel}) * q); };
-    $('iMinus').onclick = () => { q = Math.max(1, q - 1); upd(); }; $('iPlus').onclick = () => { q = Math.min(it.max || 20, q + 1); upd(); };
+    $('iMinus').onclick = () => { q = Math.max(1, q - 1); upd(); }; $('iPlus').onclick = () => { if (q >= Math.min(it.max || 20, maxOf(it))) return say(limitMsg(it)); q = Math.min(it.max || 20, q + 1); upd(); };
     sheet.querySelectorAll('[data-og]').forEach(b => b.addEventListener(b.tagName === 'INPUT' ? 'change' : 'click', () => { const g = it.opts.find(x => x.n === b.dataset.og); const v = b.dataset.ov;
       if (g.max > 1) { const a = sel[g.n] || (sel[g.n] = []); const i = a.indexOf(v); if (i < 0) { if (a.length >= g.max) { b.checked = false; return say(`Choose up to ${g.max}`); } a.push(v); } else a.splice(i, 1); }
       else { sel[g.n] = v; sheet.querySelectorAll(`[data-og="${CSS.escape(g.n)}"]`).forEach(x => x.setAttribute('aria-checked', x.dataset.ov === v)); }
       showErr('og-' + g.n.replace(/\W/g, ''), ''); upd(); }));
     $('iAdd').onclick = () => { const miss = (it.opts || []).filter(g => g.req && !sel[g.n]); if (miss.length) { miss.forEach(g => showErr('og-' + g.n.replace(/\W/g, ''), `Choose ${g.n.toLowerCase()}.`)); return; }
       if (st.closed && !cfg.allowClosed) { /* allowed: scheduled later */ }
-      addLine(id, q, sel, ($('iNote')?.value || '').trim()); closeSheet(); say(`Added ${q} × ${it.n}`); rerender(); }; };
+      const n = addLine(id, q, sel, ($('iNote')?.value || '').trim()); closeSheet(); if (n) say(`Added ${n} × ${it.n}` + (n < q ? `. ${limitMsg(it)}` : '')); rerender(); }; };
   paint(); };
 on('item', id => itemSheet(id));
 on('step', (id, t) => { stepItem(id, +t.dataset.d); rerender(); });
@@ -258,14 +258,14 @@ R.cart = id => { const st = STORES[id]; if (!st) return notFound('Basket', 'This
   const f = fees(st), tot = f.sub + f.del + f.small + f.service + f.bag + f.dep - f.off;
   return bar('Basket') + `<div class="pad"><h2 class="h">${esc(st.n)}</h2><p class="body">${pl(cartCount(id), 'item')} · ${st.pickup ? 'Pickup' : 'Delivery to ' + (cfg.recipient ? 'the recipient' : esc(ADDR().label))}</p>
   <div class="list">${c.map(l => { const it = ITEMS[l.item]; const o = Object.entries(l.opts || {}).map(([g, v]) => [].concat(v).join(', ')).filter(Boolean).join(' · ');
-    return `<div class="line"><span class="main"><b>${esc(it.n)}</b>${o ? `<small>${esc(o)}</small>` : ''}${l.note ? `<small>Note: ${esc(l.note)}</small>` : ''}</span><div class="qty"><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="-1" aria-label="Remove one ${esc(lcf(it.n))}">${ico(l.q > 1 ? I.minus : I.x, 2)}</button><output aria-label="${l.q} in basket">${l.q}</output><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="1" aria-label="Add one more ${esc(lcf(it.n))}">${ico(I.plus, 2)}</button></div><span class="pr">${tl(unitPrice(l) * l.q)}</span>${cfg.replacements ? `<span class="under"><button type="button" class="btn quiet" data-lrepl="${esc(l.k)}" data-s="${id}" aria-haspopup="dialog" aria-label="If ${esc(lcf(it.n))} is out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}; change" style="min-height:44px;padding:0 12px;font-size:13px">If out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}</button></span>` : ''}</div>`; }).join('')}</div>
+    return `<div class="line"><span class="main"><b>${esc(it.n)}</b>${o ? `<small>${esc(o)}</small>` : ''}${l.note ? `<small>Note: ${esc(l.note)}</small>` : ''}${qtyIn(id, l.item) > maxOf(it) ? `<small><b>${it.out ? 'Sold out. Remove it to order the rest' : limitMsg(it)}</b></small>` : ''}</span><div class="qty"><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="-1" aria-label="Remove one ${esc(lcf(it.n))}">${ico(l.q > 1 ? I.minus : I.x, 2)}</button><output aria-label="${l.q} in basket">${l.q}</output><button type="button" data-lq="${esc(l.k)}" data-s="${id}" data-d="1" aria-label="Add one more ${esc(lcf(it.n))}">${ico(I.plus, 2)}</button></div><span class="pr">${tl(unitPrice(l) * l.q)}</span>${cfg.replacements ? `<span class="under"><button type="button" class="btn quiet" data-lrepl="${esc(l.k)}" data-s="${id}" aria-haspopup="dialog" aria-label="If ${esc(lcf(it.n))} is out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}; change" style="min-height:44px;padding:0 12px;font-size:13px">If out of stock: ${lcf(REPL[replOf(l.repl || S.repl)])}</button></span>` : ''}</div>`; }).join('')}</div>
   ${cfg.cartExtras ? cfg.cartExtras(st) : ''}
   ${st.min && f.sub < st.min ? `<p class="risk">${cfg.smallOrder ? `Below the ${tl0(st.min)} minimum: a ${tl0(cfg.smallOrder)} small-order fee applies, or add ${tl(st.min - f.sub)} more.` : `The minimum order here is ${tl0(st.min)}. Add ${tl(st.min - f.sub)} more to continue.`}</p>` : ''}
   <div class="sh"><h2>Summary</h2></div>${kvl([['Items', tl(f.sub)], st.pickup ? ['Pickup', 'Free'] : ['Delivery', f.plusFree ? 'Free with swipe+' : f.del ? tl(f.del) : 'Free'], f.small ? ['Small-order fee', tl(f.small)] : null, f.service ? ['Service fee', tl(f.service)] : null, f.bag ? ['Bags', tl(f.bag)] : null, depRow(f.dep), offRow(st.n, f.off), ['Total', tl(tot), 1]])}${f.offGap ? `<p class="body gain" style="margin-top:8px">Add ${tl(f.offGap)} more for ${st.deal.pct}% off your items.</p>` : ''}
   ${!S.plus && cfg.plusFreeOver != null && st.fee ? `<p class="body" style="margin-top:12px">With swipe+ delivery is free on orders over ${tl0(cfg.plusFreeOver)}. <button type="button" class="btn quiet" data-go="plus" style="min-height:44px;padding:0 12px;font-size:14px;margin-left:4px">See swipe+</button></p>` : ''}
   <button type="button" class="btn secondary full" data-go="store/${id}" style="margin-top:12px">Add more items</button></div>${note()}
   <div class="dock"><button type="button" class="btn primary" data-go="checkout/${id}"${st.min && f.sub < st.min && !cfg.smallOrder ? ' disabled aria-describedby="minWhy"' : ''}>Go to checkout</button>${st.min && f.sub < st.min && !cfg.smallOrder ? '<span class="vh" id="minWhy">Minimum order not reached</span>' : ''}</div>`; };
-on('lq', (k, t) => { const l = cartOf(t.dataset.s).find(x => x.k === k); if (!l) return; setQty(t.dataset.s, k, l.q + +t.dataset.d); rerender(); });
+on('lq', (k, t) => { const l = cartOf(t.dataset.s).find(x => x.k === k); if (!l) return; const it = ITEMS[l.item]; if (+t.dataset.d > 0 && qtyIn(t.dataset.s, l.item) >= maxOf(it)) return say(limitMsg(it)); setQty(t.dataset.s, k, l.q + +t.dataset.d); rerender(); });
 const REPL = {best:'Best match', refund:'Refund the item'}, REPL_D = {best:'We pick the closest product and price', refund:'We leave it out and refund it'};
 const replOf = v => v === 'best' ? 'best' : 'refund';
 const depRow = v => v ? ['Bottle deposit', tl(v)] : null;
@@ -312,7 +312,7 @@ after.checkout = id => { const st = STORES[id]; if (!st) return; const cfg = SVC
     const srv = await API.cmd('/api/services/orders', {id:oid, store:id, lines:S.carts[id].map(l => ({k:l.k, item:l.item, q:l.q, opts:l.opts || {}, note:l.note || '', ...(cfg.replacements ? {repl:replOf(l.repl || S.repl)} : {})})), mode:CO.mode, tip:CO.tip || 0,
       promoCode:CO.promoOk ? CO.promo.trim() : null, pay:S.pay, sched:CO.when === 'later' ? CO.slot : null, plus:!!S.plus, total:Math.round(tot * 100) / 100, extra:CO.extra,
       ...(ORDERS.has(st.svc) && !cfg.recipient && CO.mode !== 'pickup' ? {address:[ADDR().line, ADDR().area, ADDR().note].filter(Boolean).join(', ')} : {})}, showErr);
-    pb.disabled = false; if (!srv) return;
+    pb.disabled = false; if (!srv) { loadStock(); return; } loadStock();
     if (S.pay === 'balance') S.balance -= tot;
     /* a market basket comes back as one package per seller, each an order of its own with the server's amounts */
     const own = p => p ? {id:p.id, title:p.title, seller:p.seller, group:srv.group, lines:structuredClone(S.carts[id].filter(l => ITEMS[l.item].seller === p.seller)), sub:+p.sub, del:+p.delivery, promo:+p.promo, off:+p.discount, total:+p.total} : {};

@@ -30,6 +30,10 @@ public class ServicesController {
 
   public record Plus(boolean on) {}
 
+  /** Item id to how many are left, for the pages: the rest of the catalogue hardly changes, this does. */
+  @GetMapping("/api/catalog/stock")
+  public Map<String, Integer> stock() { return catalog.stock(); }
+
   @GetMapping("/api/catalog/services")
   public Map<String, Object> catalog() {
     Map<String, Object> all = new java.util.LinkedHashMap<>(catalog.all());

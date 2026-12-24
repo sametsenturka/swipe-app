@@ -37,6 +37,7 @@ Each app keeps one JSON document per user (`app_state`): addresses, baskets, wat
 | Action | Endpoint | Server checks |
 | --- | --- | --- |
 | Place a services order | `POST /api/services/orders` | Items belong to the store and are in stock, option names and limits, per-item maximum, price from the catalogue, delivery, per-seller shipping, small-order, service and bag fees, tip from the allowed list, SWIPE50 once per service, store offers, total matches, pay at door only where allowed, balance |
+| What is left | `GET /api/catalog/stock` | Item id to count, 0 when sold out. The page asks on every screen; the order checks again under a lock |
 | Cancel | `POST /api/services/orders/{id}/cancel` | Only while `placed`; rides: free in the first 2 minutes, then ₺40 |
 | Help refund | `POST /api/services/orders/{id}/refund` | Only items in the order, each once, less their share of the store offer or SWIPE50, never more than paid; only once `delivered`. A missing 19 L bottle also brings back the deposit paid for it |
 | Ride | `POST /api/services/rides`, `/rides/{id}/change` | Fare recomputed (distance, time, stops, type, surge), cash only for taxis, tip once |
@@ -164,7 +165,7 @@ update market_sellers set address = 'Street 1, District' where id = 'nw';
 
 ## Triggers
 
-The database itself refuses to change history (ledger, transfers, order events, logs), a balance without its ledger entry, and a status step that does not exist. It writes every change of a role or a store owner to `audit_log`, also one made with SQL. The rules for triggers, the list and how to add one: [TRIGGERS.md](TRIGGERS.md) (in Turkish).
+The database itself refuses to change history (ledger, transfers, order events, logs), a balance without its ledger entry, and a status step that does not exist. It keeps the stock: a new order line takes its quantity from `items.stock`, a cancelled or rejected order puts it back, and no order takes more than there is (V23). It writes every change of a role or a store owner to `audit_log`, also one made with SQL. The rules for triggers, the list and how to add one: [TRIGGERS.md](TRIGGERS.md) (in Turkish).
 
 ## Data model
 

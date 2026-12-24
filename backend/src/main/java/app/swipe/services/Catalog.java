@@ -27,7 +27,7 @@ public class Catalog {
   public record Store(String id, String svc, String name, BigDecimal fee, BigDecimal min, boolean pickup, String closed,
                       BigDecimal offerPct, BigDecimal offerMin) {}
 
-  public record Item(String id, String storeId, String name, BigDecimal price, String seller, Integer maxQty, boolean soldOut, JsonNode opts, boolean carboy) {}
+  public record Item(String id, String storeId, String name, BigDecimal price, String seller, Integer maxQty, boolean soldOut, int stock, JsonNode opts, boolean carboy) {}
 
   public Config config(String svc) {
     return db.sql("select * from service_configs where svc = ?").param(svc).query((rs, i) -> new Config(
@@ -53,16 +53,32 @@ public class Catalog {
   }
 
   public Item item(String id) {
-    return db.sql("select id, store_id, name, price, seller, max_qty, sold_out, opts::text, data->>'carboy' is not null from items where id = ?").param(id)
+    return db.sql("select id, store_id, name, price, seller, max_qty, sold_out, stock, opts::text, data->>'carboy' is not null from items where id = ?").param(id)
         .query((rs, i) -> new Item(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBigDecimal(4), rs.getString(5),
-            (Integer) rs.getObject(6), rs.getBoolean(7), json.readTree(rs.getString(8)), rs.getBoolean(9))).optional()
+            (Integer) rs.getObject(6), rs.getBoolean(7), rs.getInt(8), json.readTree(rs.getString(9)), rs.getBoolean(10))).optional()
         .orElseThrow(() -> ApiException.notFound("Item " + id));
+  }
+
+  /**
+   * Keeps the stock of these items as it is until this order is in, so two customers can not both get the last one. In the order of
+   * the id, so two orders never wait for each other. Sample history takes no stock (V23) and holds nothing.
+   */
+  public void hold(List<String> items) {
+    db.sql("select id from items where id = any(?) and coalesce(current_setting('swipe.edit_history', true), '') <> 'on' order by id for no key update")
+        .param(items.toArray(String[]::new)).query(String.class).list();
+  }
+
+  /** What can still be bought of every item: 0 when it is sold out. */
+  public Map<String, Integer> stock() {
+    Map<String, Integer> left = new java.util.TreeMap<>();
+    db.sql("select id, case when sold_out then 0 else stock end from items").query(rs -> { left.put(rs.getString(1), rs.getInt(2)); });
+    return left;
   }
 
   /** Whole catalogue as the prototypes describe it (for other clients, e.g. a native app). */
   public Map<String, Object> all() {
     var stores = db.sql("select data::text from stores order by svc, id").query((rs, i) -> json.readTree(rs.getString(1))).list();
-    var items = db.sql("select data::text from items order by store_id, id").query((rs, i) -> json.readTree(rs.getString(1))).list();
+    var items = db.sql("select ((data - 'out') || jsonb_build_object('stock', stock) || case when sold_out or stock = 0 then '{\"out\": 1}' else '{}' end::jsonb)::text from items order by store_id, id").query((rs, i) -> json.readTree(rs.getString(1))).list();
     return Map.of("stores", stores, "items", items);
   }
 }
